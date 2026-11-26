@@ -37,7 +37,11 @@ class LLMClient:
             raise LLMError("llm 配置不完整（base_url/model）")
         api_key = os.environ.get(config.api_key_env) or ""
         if not api_key:
-            raise LLMError(f"环境变量 {config.api_key_env} 未设置（密钥不入码）")
+            # 不回显 api_key_env 的值：该字段应为变量名，误填密钥值时不泄露
+            raise LLMError(
+                "LLM API Key 未配置：请设置 config.llm.api_key_env 指向的环境变量"
+                "（该字段只填变量名，密钥值放环境变量）"
+            )
         return cls(config, api_key)
 
     async def chat(

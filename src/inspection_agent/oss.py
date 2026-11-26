@@ -29,18 +29,24 @@ def _resolve_credentials(config: OssConfig) -> tuple[str, str, str, str]:
     bucket_name = os.environ.get(config.bucket_env) or ""
     access_key_id = os.environ.get(config.access_key_id_env) or ""
     access_key_secret = os.environ.get(config.access_key_secret_env) or ""
+    # 错误信息只输出字段角色，不回显 config.*_env 的值：
+    # 用户可能误把真实 AK/SK 填进 *_env（该字段本应只填变量名），回显会泄露密钥。
     missing = [
-        name
-        for name, value in (
-            (config.endpoint_env, endpoint),
-            (config.bucket_env, bucket_name),
-            (config.access_key_id_env, access_key_id),
-            (config.access_key_secret_env, access_key_secret),
+        role
+        for role, value in (
+            ("endpoint", endpoint),
+            ("bucket", bucket_name),
+            ("access_key_id", access_key_id),
+            ("access_key_secret", access_key_secret),
         )
         if not value
     ]
     if missing:
-        raise OSSError(f"OSS 环境变量未设置: {', '.join(missing)}")
+        raise OSSError(
+            "OSS 环境变量未设置（缺少："
+            + "、".join(missing)
+            + "）；config 的 *_env 字段只填变量名，密钥值请放环境变量"
+        )
     return endpoint, bucket_name, access_key_id, access_key_secret
 
 

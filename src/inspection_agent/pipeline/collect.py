@@ -98,6 +98,8 @@ async def collect(
 
     bingops = sources.bingops
 
+    logger.debug("category_by_model 已加载: %s", sorted(config.category_by_model))
+
     apps, truncated = await _collect_apps(config, bingops)
     if not apps:
         raise CollectError("步骤① 未获得任何巡检对象（团队清单全部失败或为空）")
@@ -253,10 +255,24 @@ async def _app_inner(
     prom = sources.prometheus_for(app.team)
 
     for resource in app.resources:
-        category = config.category_by_model.get(str(resource.get("model_code", "")).lower())
+        model_code = str(resource.get("model_code", "")).lower()
+        category = config.category_by_model.get(model_code)
         if category is None:
             # 未映射资源：治理信号（待办建议输出），与场景 6 无主资源清单同源
             app.unmapped_resources.append(str(resource.get("name") or resource.get("id")))
+            if model_code:
+                logger.debug(
+                    "资源类别未映射: app=%s name=%s model_code=%r（请补充到 category_by_model）",
+                    app.app_name,
+                    resource.get("name"),
+                    model_code,
+                )
+            else:
+                logger.debug(
+                    "资源缺少 model_code: app=%s keys=%s（请核对 get_app_overview 返回字段）",
+                    app.app_name,
+                    sorted(resource.keys()),
+                )
             continue
         for check in config.checks.get(category, []):
             if check == "error_rate":

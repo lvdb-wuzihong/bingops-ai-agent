@@ -94,6 +94,11 @@ kubectl -n inspection create secret generic inspection-agent-env \
 
 按需裁剪：`llm.enabled=false` 时可不给 `LLM_API_KEY`；`oss.enabled=false` 时可不给 OSS 变量。
 
+> `*_env` 字段只填变量名，不能填密钥值。若误把 AK/SK 填进这些字段，旧版本会把它们
+> 当变量名拼进错误日志；当前版本错误信息只输出字段角色（endpoint/bucket/access_key_id/
+> access_key_secret），不再回显配置值，并在加载配置时对“不像变量名”的字段给出不含值的警告。
+> 密钥一旦进入过日志，应视为已泄露：立即轮换 AK/SK，并清理日志与配置/ConfigMap/Git 中的值。
+
 ### 3.2 巡检配置 ConfigMap（每个范围一份）
 
 以 `config/inspection.example.yaml` 为底稿复制，仅改范围相关字段（`team-a` 换成平台 CMDB 的真实团队名）。**不要**只写下面这几段，

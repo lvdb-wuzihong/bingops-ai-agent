@@ -63,7 +63,11 @@ async def run_report(
         return 0
 
     if report_target is None:
-        print(f"[warn] 未配置环境变量 {config.feishu.chat_id_env}，报告仅落盘：{artifacts['report']}")
+        # 不回显 chat_id_env 的值：字段只填变量名，误填目标 ID 时不泄露
+        print(
+            "[warn] 未配置飞书日报目标环境变量（config.feishu.chat_id_env），"
+            f"报告仅落盘：{artifacts['report']}"
+        )
         return 0
 
     if result.get("notify_error"):

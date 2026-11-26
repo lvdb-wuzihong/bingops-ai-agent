@@ -28,6 +28,29 @@ def test_upload_missing_env_raises(monkeypatch):
         upload_report(CFG, Path("report.html"), "2026-09-05")
 
 
+def test_missing_env_message_hides_configured_names_and_values(monkeypatch, tmp_path):
+    """*_env 误填密钥值时，异常只报字段角色，不回显配置值。"""
+    cfg = OssConfig(
+        enabled=True,
+        endpoint_env="OSS_ENDPOINT",
+        bucket_env="OSS_BUCKET",
+        access_key_id_env="LEAKY_AK_NAME",
+        access_key_secret_env="REAL_SECRET_SK_VALUE",  # 误把密钥值填进 *_env
+    )
+    monkeypatch.setenv("OSS_ENDPOINT", "http://fake-endpoint")
+    monkeypatch.setenv("OSS_BUCKET", "fake-bucket")
+    monkeypatch.setenv("LEAKY_AK_NAME", "SECRET_AK_VALUE")
+    monkeypatch.delenv("REAL_SECRET_SK_VALUE", raising=False)
+    with pytest.raises(OSSError) as exc_info:
+        upload_report(cfg, tmp_path / "report.html", "2026-09-05")
+    message = str(exc_info.value)
+    assert "环境变量未设置" in message
+    assert "access_key_secret" in message
+    assert "LEAKY_AK_NAME" not in message
+    assert "REAL_SECRET_SK_VALUE" not in message
+    assert "SECRET_AK_VALUE" not in message
+
+
 def test_upload_success_returns_signed_url(monkeypatch, tmp_path, oss_env):
     uploaded: dict = {}
 

@@ -65,6 +65,7 @@ bingops:
 
 platform:                     # bingops 平台 REST（pipeline 取数路径，双轨制：pipeline 禁用 MCP）
   base_url: http://127.0.0.1:8000
+  # 以下 *_env 字段填「环境变量名」，不是 token/密码值本身
   agent_token_env: BINGOPS_AGENT_TOKEN     # 直接 token 模式（联调期；ai_agent 角色签发）
   username_env: BINGOPS_AGENT_USERNAME     # 或自动登录模式（生产长期运行，401 自动刷新）
   password_env: BINGOPS_AGENT_PASSWORD
@@ -82,7 +83,7 @@ external:                     # 外部系统直连（pipeline 取数路径）
   # 旧单实例写法仍兼容：prometheus: {base_url: http://prometheus:9090} 等价于名为 default 的实例
   gitlab:
     base_url: https://git.example.com
-    token_env: GITLAB_TOKEN        # PRIVATE-TOKEN 认证；缺失则 git 线索跳过
+    token_env: GITLAB_TOKEN        # 填环境变量名（不是 token 值）；缺失则 git 线索跳过
   # n9e 已下线（2026-09）：接入新告警源时在此外加 base_url/token_env 段
 
 prometheus_routes:            # team → 监控实例（按平台 CMDB 应用 team 定向取数；未命中走兑底实例）
@@ -91,7 +92,7 @@ prometheus_routes:            # team → 监控实例（按平台 CMDB 应用 te
 feishu:                       # P2-charter 出站统一走平台 send_feishu_message（编排层零飞书凭据）
   target_type: chat           # bot 回复恒回来源会话（保持 chat）
   report_target_type: chat    # 日报目标类型：chat=会话 ID（群/单聊）；user=按人（FEISHU_REPORT_CHAT_ID 填对方 open_id）
-  chat_id_env: FEISHU_REPORT_CHAT_ID     # 日报推送目标；bot 回复目标来自平台转发事件
+  chat_id_env: FEISHU_REPORT_CHAT_ID     # 填环境变量名；变量值才是会话 ID/open_id
 
 mcp_servers:                  # 双轨制后仅 bot（LLM 工具发现/执行）使用；pipeline 不再读此段
   bingops:                    # 兼作出站通道（send_feishu_message 写工具，需平台开写开关）
@@ -132,7 +133,7 @@ output:
 llm:                           # P1 叙事层（OpenAI 兼容 API；enabled=false 时行为等同 P0）
   enabled: false
   base_url: https://api.example.com/v1     # POST {base_url}/chat/completions
-  api_key_env: LLM_API_KEY                 # 密钥从环境变量取，不入库不入码
+  api_key_env: LLM_API_KEY                 # 填环境变量名；密钥值放环境变量，不入库不入码
   model: deepseek-chat                     # 联调时替换（deepseek-chat / qwen-* 等）
   temperature: 0.2                         # 低温度保数字稳定
   timeout_sec: 60
@@ -163,6 +164,7 @@ trend:                         # P1.5 趋势对比（昨日 vs 前 N 日均值�
 
 oss:                           # P1.5 阿里云 OSS（完整 HTML 报告上传，签名 URL；凭据走环境变量）
   enabled: false
+  # 注意：以下 *_env 字段填环境变量名，不是 AK/SK 值本身
   endpoint_env: OSS_ENDPOINT
   bucket_env: OSS_BUCKET
   access_key_id_env: OSS_ACCESS_KEY_ID

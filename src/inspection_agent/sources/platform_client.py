@@ -52,10 +52,10 @@ class PlatformClient:
         username = os.environ.get(config.username_env) or None
         password = os.environ.get(config.password_env) or None
         if not token and not (username and password):
+            # 不回显 *_env 的值：字段只填变量名，误填 token/密码时不泄露
             raise PlatformError(
-                "平台凭据未配置：需 "
-                f"{config.agent_token_env}（直接 token 模式）或 "
-                f"{config.username_env}/{config.password_env}（自动登录模式）"
+                "平台凭据未配置：请在 config.platform.*_env 指向的环境变量中设置 "
+                "agent token，或 username/password（字段只填变量名，密钥值放环境变量）"
             )
         return cls(
             base_url,

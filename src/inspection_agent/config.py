@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ import yaml
 logger = logging.getLogger(__name__)
 
 _STEP_UNITS = {"s": 1, "m": 60, "h": 3600}
+_ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 class ConfigError(ValueError):
@@ -252,6 +254,15 @@ def load_config(path: Path) -> AppConfig:
 
     trend_step = str(trend_raw.get("step", "1h"))
 
+    # *_env 字段只应填变量名；误填密钥值时不回显值，仅提示字段配置可疑
+    _warn_env_fields(
+        "oss",
+        oss_raw,
+        ("endpoint_env", "bucket_env", "access_key_id_env", "access_key_secret_env"),
+    )
+    _warn_env_fields("platform", platform_raw, ("agent_token_env", "username_env", "password_env"))
+    _warn_env_fields("llm", llm_raw, ("api_key_env",))
+
     # ---- 多监控源解析：external.prometheus 支持单对象（旧写法）与命名实例表两种形态 ----
     external_items: dict[str, ExternalEndpointConfig] = {}
     prometheus_instances: dict[str, ExternalEndpointConfig] = {}
@@ -300,7 +311,10 @@ def load_config(path: Path) -> AppConfig:
         checks={str(k): [str(c) for c in v] for k, v in checks.items() if isinstance(v, list)},
         thresholds=thresholds,
         prom_queries={k: dict(v) for k, v in (data.get("prom_queries") or {}).items() if isinstance(v, dict)},
-        category_by_model={str(k): str(v) for k, v in (data.get("category_by_model") or {}).items()},
+        category_by_model={
+            str(k).strip().lower(): str(v).strip()
+            for k, v in (data.get("category_by_model") or {}).items()
+        },
         label_map={str(k): str(v) for k, v in (prometheus.get("label_map") or {}).items()},
         window_hours=window_hours,
         step=step,
@@ -375,6 +389,18 @@ def _section(defaults: type, raw: dict) -> Any:
     """按 dataclass 字段收敛未知键（加载期容错，格式把关仍由 skill 校验脚本）。"""
     known = {f: raw[f] for f in defaults.__dataclass_fields__ if f in raw}
     return defaults(**known)
+
+
+def _warn_env_fields(section: str, raw: dict, fields: tuple[str, ...]) -> None:
+    """环境变量名字段体检：只提示字段，不回显配置值（*_env 误填密钥时不泄露）。"""
+    for field_name in fields:
+        value = str(raw.get(field_name) or "")
+        if value and not _ENV_NAME_RE.fullmatch(value):
+            logger.warning(
+                "%s.%s 不是规范的环境变量名（字段只填变量名，密钥值放环境变量）；请检查配置",
+                section,
+                field_name,
+            )
 
 
 _THRESHOLD_FIELDS = {f for f in Thresholds.__dataclass_fields__}
