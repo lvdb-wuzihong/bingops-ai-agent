@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1
+# inspection-agent 可选调度镜像：在默认镜像之上叠加 supercronic（容器内 cron）。
+#
+# 为什么单独一个 Dockerfile：
+#   - 主 Dockerfile 保持 report/bot 双入口，默认构建不引入 cron 依赖；
+#   - 本文件是覆盖层，按需构建；supercronic 以非 root appuser 运行，无需系统 cron 守护进程。
+#
+# 构建（先构建主镜像，再构建调度镜像）：
+#   docker build -t inspection-agent:latest .
+#   docker build -f Dockerfile.scheduler -t inspection-agent:scheduler .
+#   内网/私有仓库可换基础镜像：
+#   docker build -f Dockerfile.scheduler \
+#     --build-arg BASE_IMAGE=registry.example.com/inspection-agent:latest \
+#     -t inspection-agent:scheduler .
+#
+# 运行（crontab 由挂载/ConfigMap 提供，不内置在镜像里）：
+#   docker run --rm \
+#     -v ./crontab:/etc/inspection/crontab:ro \
+#     -v ./team-a.yaml:/app/config/team-a.yaml:ro \
+#     --env-file ./inspection.env \
+#     inspection-agent:scheduler
+#
+# crontab 示例（ConfigMap data.crontab，挂载到 /etc/inspection/crontab）：
+#   CRON_TZ=Asia/Shanghai
+#   0 10 * * * cd /app && python -m inspection_agent report --config /app/config/team-a.yaml
+#   5 10 * * * cd /app && python -m inspection_agent report --config /app/config/team-b.yaml
+#
+# 约定：
+#   - 多个 config 各挂到 /app/config/<name>.yaml，crontab 每条命令用 --config 指定；
+#   - -inotify 监听 crontab 文件，ConfigMap 更新后自动 reload（subPath 挂载不会更新）；
+#   - 每个 config 必须有独立的 output.out_dir 与 oss.object_prefix，避免同日产物/OSS key 互相覆盖；
+#   - supercronic 以非 root appuser 运行，crontab 中不支持/不需要切换用户；
+#   - 未挂载 crontab 时启动失败，属预期。
+
+ARG BASE_IMAGE=inspection-agent:latest
+FROM ${BASE_IMAGE}
+
+# supercronic 版本与 SHA1（升级版本时必须同步更新对应架构的校验和）；
+# 内网构建可通过 --build-arg SUPERCRONIC_BASE_URL=<内部镜像地址> 替换下载源。
+ARG SUPERCRONIC_VERSION=v0.2.51
+ARG SUPERCRONIC_BASE_URL=https://github.com/aptible/supercronic/releases/download
+# BuildKit 会自动注入 TARGETARCH；旧版经典构建器未注入时回退 amd64（arm64 请显式 --build-arg TARGETARCH=arm64）
+ARG TARGETARCH
+
+USER root
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    target_arch="${TARGETARCH:-amd64}"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends curl ca-certificates tzdata; \
+    case "${target_arch}" in \
+      amd64) \
+        url="${SUPERCRONIC_BASE_URL}/${SUPERCRONIC_VERSION}/supercronic-linux-amd64"; \
+        sha="1692066e350a88ff4d7d6474fe3c7a6c41ec5e89" ;; \
+      arm64) \
+        url="${SUPERCRONIC_BASE_URL}/${SUPERCRONIC_VERSION}/supercronic-linux-arm64"; \
+        sha="9d4c2000493215a1898502b2fc2dada3e8ea8c7a" ;; \
+      *) \
+        echo "unsupported TARGETARCH: ${target_arch} (only amd64/arm64)" >&2; \
+        exit 1 ;; \
+    esac; \
+    curl -fsSL "${url}" -o /usr/local/bin/supercronic; \
+    echo "${sha}  /usr/local/bin/supercronic" | sha1sum -c -; \
+    chmod +x /usr/local/bin/supercronic; \
+    apt-get purge -y --auto-remove curl; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /etc/inspection
+USER appuser
+
+# -inotify：ConfigMap 更新 crontab 后自动 reload；-passthrough-logs：任务输出直通容器日志
+# CMD 为 crontab 路径，可用 docker run 参数覆盖
+ENTRYPOINT ["/usr/local/bin/supercronic", "-inotify", "-passthrough-logs"]
+CMD ["/etc/inspection/crontab"]

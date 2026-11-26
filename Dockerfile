@@ -4,6 +4,7 @@
 # 本地验证：docker run --rm inspection-agent:latest report --config /app/config/inspection.yaml --dry-run
 # Helm 用法：CronJob args=["report", ...]；bot Deployment args=["bot"] + Service 暴露 bot.port
 #            （平台需配置 BINGOPS_AGENT_CALLBACK_URL 指向该 Service 的 /feishu/events）
+# 可选：容器内 cron 调度镜像见 Dockerfile.scheduler（supercronic 覆盖层，主镜像保持干净）
 
 FROM python:3.13-slim AS builder
 
