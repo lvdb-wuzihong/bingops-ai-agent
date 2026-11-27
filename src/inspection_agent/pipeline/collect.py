@@ -342,7 +342,7 @@ async def _query_metric(
     window_end: datetime,
 ) -> MetricSnapshot | None:
     """单资源单检查项查询；无 selector/无模板返回 None，查询失败按无数据处理。"""
-    selector = _build_selector(resource)
+    selector = _build_selector(resource, category)
     if not selector:
         logger.debug("资源 %s 无法构建 selector，跳过 %s", resource.get("name"), check)
         return None
@@ -427,9 +427,36 @@ def _render_template(template: str, selector: str, window_hours: int, label: str
     return text
 
 
-def _build_selector(resource: dict[str, Any]) -> str:
-    """联调校准点：selector 取值优先 fields.ip/private_ip/instance_id，退回资源名。"""
+_K8S_WORKLOAD_MODELS = {
+    "k8s_workload",
+    "k8s_deployment",
+    "k8s_statefulset",
+    "k8s_daemonset",
+    "k8s_job",
+    "k8s_cronjob",
+}
+
+
+def _build_selector(resource: dict[str, Any], category: str) -> str:
+    """按资源类别构造 PromQL selector（联调校准点）。
+
+    - pod 类别：K8s 指标 label 是 Pod 名称，不是 IP。优先 fields.pod/pod_name；
+      工作负载（k8s_workload 等）的 Pod 名带 ReplicaSet 后缀，用「工作负载名前缀」；
+      普通 Pod 用精确名。禁止用 fields.ip，否则 pod=~"^<PodIP>$" 永远无数据。
+    - host/rds/redis：优先 fields.ip/private_ip/instance_id，退回资源名。
+    """
     fields = resource.get("fields") or {}
+    if category == "pod":
+        model_code = str(resource.get("model_code", "")).lower()
+        pod_name = fields.get("pod") or fields.get("pod_name")
+        if pod_name:
+            return f"^{re.escape(str(pod_name))}$"
+        name = str(resource.get("name") or "")
+        if not name:
+            return ""
+        if model_code in _K8S_WORKLOAD_MODELS:
+            return f"^{re.escape(name)}.*$"
+        return f"^{re.escape(name)}$"
     value = (
         fields.get("ip")
         or fields.get("private_ip")

@@ -12,20 +12,29 @@ schedule:              # 仅供部署参考，实际调度由外部 cron/schtask
 teams:                 # 步骤①对象清单：按团队分批拉取（规避 list_business_apps 仅第 1 页限制）
   - 平台组             # 联调时替换为真实团队名
 
-# CMDB model_code → 资源类别（步骤②检查项展开依据；联调校准点：以平台实际 model_code 为准）
+# CMDB model_code → 资源类别（步骤②检查项展开依据；以平台实际 model_code 为准）
+# BingOps CMDB 实际编码带云厂前缀：aliyun_*/gcp_*/k8s_*，不是 ecs/pod/rds/redis。
 category_by_model:
-  ecs: host
-  ec2: host
-  gce: host
-  pod: pod
-  rds: rds
-  redis: redis
+  # 云主机 / K8s 节点（node_exporter；instance label 需与采集端对齐）
+  aliyun_ecs: host
+  gcp_compute: host
+  k8s_node: host
+  # K8s 工作负载 / Pod（container 指标）
+  k8s_workload: pod
+  k8s_pod: pod
+  # 数据库 / 缓存（需在 prom_queries 补对应 PromQL，否则检查项会被跳过）
+  aliyun_rds: rds
+  gcp_cloudsql: rds
+  aliyun_redis: redis
+  gcp_redis: redis
+  # 其他模型（EIP/CLB/NLB/OSS/VPC/Ingress/Service/PVC/PV 等）当前无检查项，
+  # 保持未映射进入治理待办，避免误查；要巡检时再加类别与 PromQL。
 
 checks:                # 资源类别 → 检查项（步骤②矩阵）
   host: [cpu, memory, disk]
   pod: [cpu, memory, restarts]
-  rds: [cpu, connections]
-  redis: [memory, connections]
+  rds: [cpu]            # connections 暂无规则；补齐规则/模板后再加
+  redis: [memory]       # connections 暂无规则；补齐规则/模板后再加
 
 thresholds:            # 步骤⑥规则阈值（SKILL 异常判定规则表）
   cpu_high_pct: 80
