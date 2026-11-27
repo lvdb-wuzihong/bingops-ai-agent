@@ -54,10 +54,11 @@ prom_queries:
     memory: 100 * (1 - node_memory_MemAvailable_bytes{instance=~"{selector}"} / node_memory_MemTotal_bytes{instance=~"{selector}"})
     disk: 100 * (1 - node_filesystem_avail_bytes{instance=~"{selector}", fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{instance=~"{selector}", fstype!~"tmpfs|overlay|squashfs"})
   pod:
-    # 联调校准：Pod CPU 利用率口径（相对 limit），需 kube-state-metrics
-    cpu: 100 * rate(container_cpu_usage_seconds_total{pod=~"{selector}", container!="", image!=""}[5m]) / on(namespace, pod) max by (namespace, pod) (kube_pod_container_resource_limits{resource="cpu", pod=~"{selector}"})
-    memory: 100 * container_memory_working_set_bytes{pod=~"{selector}", container!=""} / on(namespace, pod) max by (namespace, pod) (kube_pod_container_resource_limits{resource="memory", pod=~"{selector}"})
-    restarts: increase(kube_pod_container_status_restarts_total{pod=~"{selector}"}[{window}])
+    # 联调校准：Pod CPU 利用率口径（相对 limit），需 kube-state-metrics；
+    # {namespace} 由资源 fields.namespace 填充（缺失时 .*）；K8s 工作负载按 Pod 名前缀匹配
+    cpu: 100 * rate(container_cpu_usage_seconds_total{namespace=~"{namespace}", pod=~"{selector}", container!="", image!=""}[5m]) / on(namespace, pod) max by (namespace, pod) (kube_pod_container_resource_limits{resource="cpu", namespace=~"{namespace}", pod=~"{selector}"})
+    memory: 100 * container_memory_working_set_bytes{namespace=~"{namespace}", pod=~"{selector}", container!=""} / on(namespace, pod) max by (namespace, pod) (kube_pod_container_resource_limits{resource="memory", namespace=~"{namespace}", pod=~"{selector}"})
+    restarts: increase(kube_pod_container_status_restarts_total{namespace=~"{namespace}", pod=~"{selector}"}[{window}])
   app:
     # 应用级错误率（error_rate 规则专用，按 app_code 匹配；expr 返回比例 0-1）。
     # 无此模板或查询无数据 → 该应用自动跳过 error_rate 规则（数据缺失语义）。

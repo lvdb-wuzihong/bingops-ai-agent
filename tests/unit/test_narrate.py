@@ -113,6 +113,16 @@ def test_verify_passes_on_contract_compliant_text():
     assert verify_narrative(make_narrative(STRUCT), STRUCT) == []
 
 
+def test_verify_allows_missing_count_from_contract():
+    """总览行引用的数据缺失数量必须是契约数字，不能被白名单拒绝。"""
+    struct = dict(STRUCT)
+    struct["apps_missing_data"] = [f"app{i}" for i in range(10)]
+    struct["apps_missing_data_count"] = 10
+    narrative = make_narrative(struct)
+    assert "数据缺失 10 个" in overview_line(struct)
+    assert verify_narrative(narrative, struct) == []
+
+
 def test_verify_flags_tampered_number():
     violations = verify_narrative(make_narrative(STRUCT, tamper=True), STRUCT)
     assert any("不在契约内" in v for v in violations)

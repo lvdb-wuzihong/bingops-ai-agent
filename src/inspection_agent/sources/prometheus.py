@@ -82,8 +82,17 @@ class PrometheusSource:
             raise MCPlessSourceError(f"prometheus query_range 请求失败: {exc}") from exc
         if resp.status_code >= 400:
             # VM/Prometheus 的 4xx 响应体包含具体原因（如 maxSeries/正则/语法错误），
-            # httpx.raise_for_status() 只有状态码与 URL，会把关键信息丢掉。
-            detail = " ".join((resp.text or "").split())[:300]
+            # 前半段是回显的 query，真正原因通常在末尾，截断时必须保留尾部。
+            detail = resp.text or ""
+            try:
+                payload = resp.json()
+                if isinstance(payload, dict) and payload.get("error"):
+                    detail = str(payload["error"])
+            except ValueError:
+                pass
+            detail = " ".join(detail.split())
+            if len(detail) > 800:
+                detail = detail[:200] + " ... " + detail[-600:]
             raise MCPlessSourceError(
                 f"prometheus query_range HTTP {resp.status_code}: {detail or 'empty response'}"
             )

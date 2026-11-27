@@ -348,7 +348,12 @@ async def _query_metric(
     if not selector:
         logger.debug("资源 %s 无法构建 selector，跳过 %s", resource.get("name"), check)
         return None
-    expr = _render_template(template, selector, config.window_hours)
+    expr = _render_template(
+        template,
+        selector,
+        config.window_hours,
+        namespace=_build_namespace(resource),
+    )
     return await _run_metric_query(
         prom, app, resource_id=resource.get("id"), resource_name=str(resource.get("name") or ""),
         category=category, metric=check, expr=expr, ws=window_start, we=window_end, config=config,
@@ -428,12 +433,26 @@ async def _query_daily(
     return daily_stats(series, trend_start, days)
 
 
-def _render_template(template: str, selector: str, window_hours: int, label: str = "") -> str:
+def _render_template(
+    template: str, selector: str, window_hours: int, label: str = "", namespace: str = ".*"
+) -> str:
     """渲染 PromQL 模板：用 replace 而非 str.format——模板含 PromQL 字面 {}，format 会解析失败。"""
     text = template.replace("{selector}", selector).replace("{window}", _window_token(window_hours))
+    text = text.replace("{namespace}", namespace)
     if label:
         text = text.replace("{label}", label)
     return text
+
+
+def _build_namespace(resource: dict[str, Any]) -> str:
+    """K8s 资源的 namespace 过滤值；缺失时用 .*（不加限制，兼容旧模板）。"""
+    fields = resource.get("fields") or {}
+    value = (
+        fields.get("namespace")
+        or fields.get("namespace_name")
+        or fields.get("k8s_namespace")
+    )
+    return _prom_escape(str(value)) if value else ".*"
 
 
 _K8S_WORKLOAD_MODELS = {

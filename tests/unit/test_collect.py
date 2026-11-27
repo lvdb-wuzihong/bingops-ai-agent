@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from inspection_agent.pipeline.collect import _build_selector
+from inspection_agent.pipeline.collect import (
+    _build_namespace,
+    _build_selector,
+    _render_template,
+)
 
 
 def test_pod_selector_uses_pod_name_not_ip():
@@ -53,3 +57,21 @@ def test_rds_selector_falls_back_to_instance_id():
         "fields": {"instance_id": "rm-xxx"},
     }
     assert _build_selector(resource, "rds") == "^rm-xxx$"
+
+
+def test_render_template_replaces_namespace():
+    expr = _render_template(
+        'pod=~"{selector}", namespace=~"{namespace}"',
+        "^app-order$",
+        24,
+        namespace="prod",
+    )
+    assert expr == 'pod=~"^app-order$", namespace=~"prod"'
+
+
+def test_namespace_from_resource_fields():
+    assert _build_namespace({"fields": {"namespace": "prod-ns"}}) == "prod-ns"
+
+
+def test_namespace_defaults_to_match_all():
+    assert _build_namespace({"fields": {}}) == ".*"

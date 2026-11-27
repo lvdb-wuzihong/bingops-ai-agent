@@ -13,12 +13,20 @@ from ..pipeline.rules import SEVERITY_ORDER
 
 def overview_line(struct: dict) -> str:
     """总览行（单一来源：文本渲染、HTML 与 P1 叙事 payload 共用，保证数字一致）。"""
+    anomalies_count = struct.get("anomalies_count")
+    if anomalies_count is None:
+        anomalies_count = len(struct.get("anomalies") or [])
+    changes_count = struct.get("changes_count")
+    if changes_count is None:
+        changes_count = len(struct.get("changes") or [])
     line = (
         f"一、总览：巡检应用 {struct.get('apps_inspected', 0)} 个"
-        f" / 异常 {len(struct.get('anomalies') or [])} 项"
-        f" / 昨日变更 {len(struct.get('changes') or [])} 次"
+        f" / 异常 {anomalies_count} 项"
+        f" / 昨日变更 {changes_count} 次"
     )
-    missing = len(struct.get("apps_missing_data") or [])
+    missing = struct.get("apps_missing_data_count")
+    if missing is None:
+        missing = len(struct.get("apps_missing_data") or [])
     if missing:
         line += f" / 数据缺失 {missing} 个"
     return line
