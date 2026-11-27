@@ -364,7 +364,9 @@ async def _query_error_rate(
     window_end: datetime,
 ) -> MetricSnapshot:
     label = config.label_map.get("app", "app_code")
-    expr = _render_template(template, f"^{re.escape(app.app_code)}$", config.window_hours, label=label)
+    expr = _render_template(
+        template, f"^{_prom_escape(app.app_code)}$", config.window_hours, label=label
+    )
     return await _run_metric_query(
         prom, app, resource_id=app.app_id, resource_name=app.app_name,
         category="app", metric="error_rate", expr=expr, ws=window_start, we=window_end, config=config,
@@ -444,6 +446,11 @@ _K8S_WORKLOAD_MODELS = {
 }
 
 
+def _prom_escape(value: str) -> str:
+    """PromQL label matcher 使用 RE2：'-' 不能转义（'\\-' 会 400），其余沿用 re.escape。"""
+    return re.escape(value).replace("\\-", "-")
+
+
 def _build_selector(resource: dict[str, Any], category: str) -> str:
     """按资源类别构造 PromQL selector（联调校准点）。
 
@@ -457,13 +464,13 @@ def _build_selector(resource: dict[str, Any], category: str) -> str:
         model_code = str(resource.get("model_code", "")).lower()
         pod_name = fields.get("pod") or fields.get("pod_name")
         if pod_name:
-            return f"^{re.escape(str(pod_name))}$"
+            return f"^{_prom_escape(str(pod_name))}$"
         name = str(resource.get("name") or "")
         if not name:
             return ""
         if model_code in _K8S_WORKLOAD_MODELS:
-            return f"^{re.escape(name)}.*$"
-        return f"^{re.escape(name)}$"
+            return f"^{_prom_escape(name)}.*$"
+        return f"^{_prom_escape(name)}$"
     value = (
         fields.get("ip")
         or fields.get("private_ip")
@@ -472,7 +479,7 @@ def _build_selector(resource: dict[str, Any], category: str) -> str:
     )
     if not value:
         return ""
-    return f"^{re.escape(str(value))}$"
+    return f"^{_prom_escape(str(value))}$"
 
 
 def _window_token(hours: int) -> str:
