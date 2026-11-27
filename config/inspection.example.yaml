@@ -89,6 +89,10 @@ external:                     # 外部系统直连（pipeline 取数路径）
     waibu:                             # 对外 VPC 监控入口（内网打通或公网 HTTPS+鉴权）
       base_url: https://vm-waibu.example.com
       evidence_ui: vmui
+    # vmcluster:                       # VictoriaMetrics 集群版（vmselect，经域名/反代接入）
+    #   base_url: https://vmselect.xxx.com/select/<accountID>/prometheus
+    #   evidence_ui: vmui
+    #   evidence_base_url: https://vmselect.xxx.com/select/<accountID>  # 不含 /prometheus
   # 旧单实例写法仍兼容：prometheus: {base_url: http://prometheus:9090} 等价于名为 default 的实例
   gitlab:
     base_url: https://git.example.com

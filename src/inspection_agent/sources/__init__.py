@@ -78,6 +78,7 @@ def build_sources(config: AppConfig) -> Sources:
             cfg.base_url,
             timeout_sec=cfg.timeout_sec,
             evidence_path=_evidence_path(cfg),
+            evidence_base_url=cfg.evidence_base_url,
         )
         for name, cfg in config.prometheus_instances.items()
     }

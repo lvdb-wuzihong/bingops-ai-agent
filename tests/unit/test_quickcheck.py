@@ -91,6 +91,7 @@ class FakeProm:
 
     base_url = "http://prom"
     evidence_path = "/graph"
+    evidence_base_url = ""
 
     def __init__(self, values: list[float] | None = None, raise_on_query: bool = False) -> None:
         self._values = values or []

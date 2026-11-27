@@ -41,11 +41,17 @@ class WindowStats:
 
 class PrometheusSource:
     def __init__(
-        self, base_url: str, timeout_sec: float = 30.0, evidence_path: str = "/graph"
+        self,
+        base_url: str,
+        timeout_sec: float = 30.0,
+        evidence_path: str = "/graph",
+        evidence_base_url: str = "",
     ) -> None:
         self._base = (base_url or "").rstrip("/")
         self._timeout = timeout_sec
         self._evidence_path = evidence_path  # 图表 UI 路径：/graph（Prometheus）或 /vmui/（VM）
+        # 证据 UI base 可与查询 base 不同（vmselect：查询含 /prometheus，vmui 在 /select/<id>）
+        self._evidence_base = (evidence_base_url or base_url or "").rstrip("/")
 
     @property
     def base_url(self) -> str:
@@ -54,6 +60,10 @@ class PrometheusSource:
     @property
     def evidence_path(self) -> str:
         return self._evidence_path
+
+    @property
+    def evidence_base_url(self) -> str:
+        return self._evidence_base
 
     async def query_range(
         self, promql: str, start: datetime, end: datetime, step_seconds: int

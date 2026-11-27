@@ -45,6 +45,7 @@ def full_series(value: float, count: int = 288) -> list[MetricSeries]:
 def make_snapshot(
     metric: str, values: list[float], resource_name: str = "node-1",
     prom_base_url: str = "", evidence_path: str = "/graph",
+    evidence_base_url: str = "",
 ) -> MetricSnapshot:
     series = [MetricSeries(labels={"instance": resource_name}, values=values)]
     return MetricSnapshot(
@@ -58,6 +59,7 @@ def make_snapshot(
         series=series,
         prom_base_url=prom_base_url,
         evidence_path=evidence_path,
+        evidence_base_url=evidence_base_url,
     )
 
 
@@ -270,7 +272,7 @@ def test_prom_evidence_follows_snapshot_instance():
 
 
 def test_prom_evidence_vmui_path():
-    """VictoriaMetrics 实例：证据链接走 /vmui/（集群版 vmselect 前缀同样适用）。"""
+    """VictoriaMetrics 集群版：查询含 /prometheus，vmui 证据走 /select/<id>/vmui/。"""
     ctx = RulesContext(
         thresholds=Thresholds(),
         window_start=WS, window_end=WE, trend=TrendConfig(),
@@ -279,12 +281,13 @@ def test_prom_evidence_vmui_path():
         make_snapshot(
             "disk", [96.0] * 288,
             prom_base_url="http://vmselect:8481/select/0/prometheus",
+            evidence_base_url="http://vmselect:8481/select/0",
             evidence_path="/vmui/",
         ),
     ])
     anomalies, _ = evaluate_app(app, ctx)
     url = anomalies[0]["evidence_url"]
-    assert url.startswith("http://vmselect:8481/select/0/prometheus/vmui/?")
+    assert url.startswith("http://vmselect:8481/select/0/vmui/?")
     assert "g0.expr" in url and "g0.range_input=24h" in url
 
 

@@ -54,7 +54,8 @@ class MetricSnapshot:
     series: list[MetricSeries]
     daily: list[DailyStat] = field(default_factory=list)  # P1.5 趋势日聚合（trend.enabled 时填充）
     prom_base_url: str = ""  # 采集来源实例 base_url（多监控源定向，证据链接用）
-    evidence_path: str = "/graph"  # 来源实例图表 UI 路径（/graph=Prometheus，/vmui/=VM）
+    evidence_path: str = "/graph"  # 来源实例图表 UI 路径（/graph=Prometheus，/vmui/=VictoriaMetrics）
+    evidence_base_url: str = ""  # 证据 UI 基础地址（vmselect：/select/<id>；空=用 prom_base_url）
     query_error: str | None = None  # 指标查询失败原因（DNS/HTTP/超时）；None=查询成功但可能无数据
 
 
@@ -402,6 +403,7 @@ async def _run_metric_query(
         series=series,
         prom_base_url=prom.base_url,    # 证据链接跟随应用所属实例（多监控源定向）
         evidence_path=prom.evidence_path,
+        evidence_base_url=prom.evidence_base_url,
         query_error=query_error,
     )
 

@@ -170,6 +170,7 @@ class ExternalEndpointConfig:
     token_header: str = "Authorization" # Authorization → Bearer 前缀；其他 header 名用裸 token
     timeout_sec: float = 30.0
     evidence_ui: str = "graph"          # 监控图表 UI：graph=Prometheus /graph；vmui=VictoriaMetrics /vmui/
+    evidence_base_url: str = ""         # 证据链接 base（如 vmselect 的 /select/<id>）；空=沿用 base_url
 
 
 @dataclass(frozen=True)

@@ -312,7 +312,7 @@ def _prom_evidence(ctx: RulesContext, snapshot: MetricSnapshot, expr: str, days:
     （/graph=Prometheus，/vmui/=VictoriaMetrics）；
     未配置 base_url 时以表达式本身为证据（契约要求非空，禁止编造）。
     """
-    base_url = snapshot.prom_base_url
+    base_url = snapshot.evidence_base_url or snapshot.prom_base_url
     if not base_url:
         return expr
     hours = max(1, int((ctx.window_end - ctx.window_start).total_seconds() // 3600)) * days
