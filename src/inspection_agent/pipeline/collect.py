@@ -257,6 +257,13 @@ async def _app_inner(
     prom = sources.prometheus_for(app.team)
 
     for resource in app.resources:
+        if not config.scope.matches(resource):
+            logger.debug(
+                "资源不在巡检范围，跳过: app=%s name=%s",
+                app.app_name,
+                resource.get("name"),
+            )
+            continue
         model_code = str(resource.get("model_code", "")).lower()
         category = config.category_by_model.get(model_code)
         if category is None:

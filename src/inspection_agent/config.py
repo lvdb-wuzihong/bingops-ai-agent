@@ -151,6 +151,32 @@ class CluesConfig:
 
 
 @dataclass(frozen=True)
+class ScopeConfig:
+    """巡检资源范围过滤（生产巡检用；未配置=全量）。"""
+
+    include_namespaces: tuple[str, ...] = ()
+    include_name_regex: str = ""
+    exclude_name_regex: str = ""
+
+    def matches(self, resource: dict[str, Any]) -> bool:
+        fields = resource.get("fields") or {}
+        namespace = str(
+            fields.get("namespace")
+            or fields.get("namespace_name")
+            or fields.get("k8s_namespace")
+            or ""
+        ).strip()
+        if self.include_namespaces and namespace not in self.include_namespaces:
+            return False
+        name = str(resource.get("name") or "")
+        if self.include_name_regex and not re.search(self.include_name_regex, name):
+            return False
+        if self.exclude_name_regex and re.search(self.exclude_name_regex, name):
+            return False
+        return True
+
+
+@dataclass(frozen=True)
 class PlatformConfig:
     """bingops 平台 REST（pipeline 取数路径，双轨制；凭据从环境变量读取）。"""
 
@@ -209,6 +235,7 @@ class AppConfig:
     trend: TrendConfig = field(default_factory=TrendConfig)
     oss: OssConfig = field(default_factory=OssConfig)
     clues: CluesConfig = field(default_factory=CluesConfig)
+    scope: ScopeConfig = field(default_factory=ScopeConfig)
 
 
 def load_config(path: Path) -> AppConfig:
@@ -253,6 +280,7 @@ def load_config(path: Path) -> AppConfig:
     trend_raw = data.get("trend") or {}
     oss_raw = data.get("oss") or {}
     clues_raw = data.get("clues") or {}
+    scope_raw = data.get("scope") or {}
 
     trend_step = str(trend_raw.get("step", "1h"))
 
@@ -367,6 +395,7 @@ def load_config(path: Path) -> AppConfig:
             git_compare=bool(clues_raw.get("git_compare", True)),
             per_anomaly_timeout_sec=float(clues_raw.get("per_anomaly_timeout_sec", 10)),
         ),
+        scope=_scope_config(scope_raw),
         bot=BotConfig(
             enabled=bool(bot_raw.get("enabled", False)),
             port=int(bot_raw.get("port", 8080)),
@@ -391,6 +420,31 @@ def _section(defaults: type, raw: dict) -> Any:
     """按 dataclass 字段收敛未知键（加载期容错，格式把关仍由 skill 校验脚本）。"""
     known = {f: raw[f] for f in defaults.__dataclass_fields__ if f in raw}
     return defaults(**known)
+
+
+def _scope_config(raw: object) -> ScopeConfig:
+    if not isinstance(raw, dict):
+        raw = {}
+    namespaces_raw = raw.get("include_namespaces") or []
+    if not isinstance(namespaces_raw, list):
+        raise ConfigError("scope.include_namespaces 必须为字符串列表")
+    namespaces = tuple(str(n).strip() for n in namespaces_raw if str(n).strip())
+    include_name = str(raw.get("include_name_regex") or "").strip()
+    exclude_name = str(raw.get("exclude_name_regex") or "").strip()
+    for key, pattern in (
+        ("include_name_regex", include_name),
+        ("exclude_name_regex", exclude_name),
+    ):
+        if pattern:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ConfigError(f"scope.{key} 正则非法: {exc}") from exc
+    return ScopeConfig(
+        include_namespaces=namespaces,
+        include_name_regex=include_name,
+        exclude_name_regex=exclude_name,
+    )
 
 
 def _warn_env_fields(section: str, raw: dict, fields: tuple[str, ...]) -> None:

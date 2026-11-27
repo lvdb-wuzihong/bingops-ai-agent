@@ -51,7 +51,11 @@ class PrometheusSource:
         self._timeout = timeout_sec
         self._evidence_path = evidence_path  # 图表 UI 路径：/graph（Prometheus）或 /vmui/（VM）
         # 证据 UI base 可与查询 base 不同（vmselect：查询含 /prometheus，vmui 在 /select/<id>）
-        self._evidence_base = (evidence_base_url or base_url or "").rstrip("/")
+        evidence_base = (evidence_base_url or base_url or "").rstrip("/")
+        if evidence_base.endswith("/vmui"):
+            # 容忍 evidence_base_url 误写成 .../vmui；否则会和 evidence_path 拼成 /vmui/vmui/
+            evidence_base = evidence_base[: -len("/vmui")].rstrip("/")
+        self._evidence_base = evidence_base
 
     @property
     def base_url(self) -> str:
