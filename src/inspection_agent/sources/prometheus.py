@@ -78,10 +78,17 @@ class PrometheusSource:
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 resp = await client.get(url, params=params)
-                resp.raise_for_status()
-                data = resp.json()
         except httpx.HTTPError as exc:
             raise MCPlessSourceError(f"prometheus query_range 请求失败: {exc}") from exc
+        if resp.status_code >= 400:
+            # VM/Prometheus 的 4xx 响应体包含具体原因（如 maxSeries/正则/语法错误），
+            # httpx.raise_for_status() 只有状态码与 URL，会把关键信息丢掉。
+            detail = " ".join((resp.text or "").split())[:300]
+            raise MCPlessSourceError(
+                f"prometheus query_range HTTP {resp.status_code}: {detail or 'empty response'}"
+            )
+        try:
+            data = resp.json()
         except ValueError as exc:
             raise MCPlessSourceError(f"prometheus 返回非 JSON: {exc}") from exc
         if isinstance(data, dict) and data.get("status") not in (None, "success"):
