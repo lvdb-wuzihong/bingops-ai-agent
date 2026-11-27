@@ -51,19 +51,28 @@ def _resolve_credentials(config: OssConfig) -> tuple[str, str, str, str]:
 
 
 def upload_report(config: OssConfig, html_path: Path, report_date: date | str) -> str:
-    """上传 HTML 并返回签名 URL（GET，有效期 url_expires_sec）；失败抛 OSSError。"""
+    """上传 HTML 并返回签名 URL（GET，有效期 url_expires_sec）；失败抛 OSSError。
+
+    上传走 endpoint_env（内网），签名 URL 走 public_endpoint_env（公网）；
+    公网 endpoint 未设置时回退内网，保持旧行为。签名在本地计算，不需要公网可达。
+    """
+    import os
+
     import oss2  # 延迟导入：oss.enabled=false 的部署无需安装/加载
 
     endpoint, bucket_name, access_key_id, access_key_secret = _resolve_credentials(config)
     day = report_date.isoformat() if isinstance(report_date, date) else str(report_date)
     key = f"{config.object_prefix}{day}/report.html"
     try:
-        bucket = oss2.Bucket(oss2.Auth(access_key_id, access_key_secret), endpoint, bucket_name)
+        auth = oss2.Auth(access_key_id, access_key_secret)
+        bucket = oss2.Bucket(auth, endpoint, bucket_name)
         bucket.put_object_from_file(key, str(html_path))
-        url = bucket.sign_url("GET", key, config.url_expires_sec)
+        sign_endpoint = os.environ.get(config.public_endpoint_env) or endpoint
+        sign_bucket = oss2.Bucket(auth, sign_endpoint, bucket_name)
+        url = sign_bucket.sign_url("GET", key, config.url_expires_sec)
     except Exception as exc:
         raise OSSError(f"OSS 上传失败（key={key}）: {exc}") from exc
-    logger.info("完整报告已上传 OSS: %s", key)
+    logger.info("完整报告已上传 OSS: %s（签名 endpoint=%s）", key, sign_endpoint)
     return url
 
 

@@ -77,6 +77,55 @@ def test_upload_success_returns_signed_url(monkeypatch, tmp_path, oss_env):
     assert uploaded["expires"] == CFG.url_expires_sec
 
 
+def test_upload_signs_with_public_endpoint(monkeypatch, tmp_path, oss_env):
+    """上传走内网 endpoint，签名 URL 走 public_endpoint_env（公网）。"""
+    monkeypatch.setenv("OSS_PUBLIC_ENDPOINT", "https://oss-public.example.com")
+    seen: dict = {}
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket_name) -> None:
+            self.endpoint = endpoint
+
+        def put_object_from_file(self, key, path) -> None:
+            seen["upload"] = self.endpoint
+
+        def sign_url(self, method, key, expires) -> str:
+            seen["sign"] = self.endpoint
+            return f"{self.endpoint}/{key}?sig=1"
+
+    monkeypatch.setattr("oss2.Bucket", FakeBucket)
+    html_path = tmp_path / "report.html"
+    html_path.write_text("<html/>", encoding="utf-8")
+
+    url = upload_report(CFG, html_path, "2026-09-05")
+    assert seen["upload"] == "http://fake-endpoint"
+    assert seen["sign"] == "https://oss-public.example.com"
+    assert url.startswith("https://oss-public.example.com/inspection-report/2026-09-05/report.html")
+
+
+def test_upload_public_endpoint_falls_back_to_upload_endpoint(monkeypatch, tmp_path, oss_env):
+    monkeypatch.delenv("OSS_PUBLIC_ENDPOINT", raising=False)
+    seen: dict = {}
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket_name) -> None:
+            self.endpoint = endpoint
+
+        def put_object_from_file(self, key, path) -> None:
+            pass
+
+        def sign_url(self, method, key, expires) -> str:
+            seen["sign"] = self.endpoint
+            return f"{self.endpoint}/{key}?sig=1"
+
+    monkeypatch.setattr("oss2.Bucket", FakeBucket)
+    html_path = tmp_path / "report.html"
+    html_path.write_text("<html/>", encoding="utf-8")
+
+    upload_report(CFG, html_path, "2026-09-05")
+    assert seen["sign"] == "http://fake-endpoint"
+
+
 def test_upload_failure_raises_oserror(monkeypatch, tmp_path, oss_env):
     class BrokenBucket:
         def __init__(self, *args) -> None:

@@ -10,7 +10,21 @@ from datetime import datetime
 from typing import Any
 
 from ..config import AppConfig
-from ..pipeline.collect import ReportData
+from ..pipeline.collect import AppData, ReportData
+
+
+def _no_data_reason(app: AppData) -> str | None:
+    """应用级数据缺失判定：拉取失败 / 无指标快照 / 全部快照无数据。"""
+    if app.missing_reason:
+        return app.missing_reason
+    if not app.metrics:
+        return "无指标数据（资源未映射或检查项无模板）"
+    if all(metric.stats is None for metric in app.metrics):
+        errors = [metric.query_error for metric in app.metrics if metric.query_error]
+        if errors:
+            return f"指标查询失败：{errors[0]}"
+        return "指标无数据"
+    return None
 
 
 def build_structured(
@@ -28,35 +42,47 @@ def build_structured(
     for a in anomalies:
         name = str(a.get("app_name"))
         anomaly_count[name] = anomaly_count.get(name, 0) + 1
-    apps_summary = [
+
+    apps_summary: list[dict[str, Any]] = []
+    missing_reasons: dict[str, str] = {}
+    for app in data.apps:
+        reason = _no_data_reason(app)
+        count = anomaly_count.get(app.app_name, 0)
+        if reason:
+            missing_reasons[app.app_name] = reason
+        if count:
+            status = "异常"
+        elif reason:
+            status = "数据缺失"
+        else:
+            status = "健康"
+        apps_summary.append(
+            {"app_name": app.app_name, "status": status, "anomalies": count}
+        )
+
+    unmapped = sorted(
         {
-            "app_name": a.app_name,
-            "status": (
-                "数据缺失" if a.missing_reason
-                else ("异常" if a.app_name in anomaly_count else "健康")
-            ),
-            "anomalies": anomaly_count.get(a.app_name, 0) if not a.missing_reason else 0,
+            (app.app_name, str(name).strip())
+            for app in data.apps
+            for name in app.unmapped_resources
+            if str(name).strip()
         }
-        for a in data.apps
-    ]
+    )
 
     return {
         "report_date": data.report_date,
         "generated_at": generated_at.isoformat(timespec="seconds"),
         "apps_inspected": len(data.apps),
-        "apps_missing_data": [a.app_name for a in data.apps if a.missing_reason],
+        "apps_missing_data": list(missing_reasons),
         "apps_summary": apps_summary,
         "anomalies": anomalies,
         "risks": risks,
         "changes": changes,
         "governance": {
-            "missing_reasons": {
-                a.app_name: a.missing_reason for a in data.apps if a.missing_reason
-            },
+            "missing_reasons": missing_reasons,
             "unmapped_resources": [
-                {"app_name": a.app_name, "resource": name}
-                for a in data.apps
-                for name in a.unmapped_resources
+                {"app_name": app_name, "resource": resource}
+                for app_name, resource in unmapped
             ],
             "changes_domain_error": data.changes_domain_error,
             "truncated_teams": list(data.truncated_teams),

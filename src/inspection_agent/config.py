@@ -132,6 +132,7 @@ class OssConfig:
 
     enabled: bool = False
     endpoint_env: str = "OSS_ENDPOINT"
+    public_endpoint_env: str = "OSS_PUBLIC_ENDPOINT"  # 签名 URL 用公网 endpoint；未设置回退 endpoint_env
     bucket_env: str = "OSS_BUCKET"
     access_key_id_env: str = "OSS_ACCESS_KEY_ID"
     access_key_secret_env: str = "OSS_ACCESS_KEY_SECRET"

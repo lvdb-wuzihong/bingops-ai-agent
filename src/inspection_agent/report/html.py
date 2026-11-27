@@ -330,7 +330,7 @@ def _kpi_cards(struct: dict) -> str:
         _kpi(
             "数据缺失",
             _fmt(missing),
-            "相关应用未参与判定" if missing else "采集完整",
+            "指标无数据或未完整巡检" if missing else "采集完整",
             "warn" if missing else "ok",
         ),
         _kpi(

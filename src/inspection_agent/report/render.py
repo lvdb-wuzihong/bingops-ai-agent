@@ -13,11 +13,15 @@ from ..pipeline.rules import SEVERITY_ORDER
 
 def overview_line(struct: dict) -> str:
     """总览行（单一来源：文本渲染、HTML 与 P1 叙事 payload 共用，保证数字一致）。"""
-    return (
+    line = (
         f"一、总览：巡检应用 {struct.get('apps_inspected', 0)} 个"
         f" / 异常 {len(struct.get('anomalies') or [])} 项"
         f" / 昨日变更 {len(struct.get('changes') or [])} 次"
     )
+    missing = len(struct.get("apps_missing_data") or [])
+    if missing:
+        line += f" / 数据缺失 {missing} 个"
+    return line
 
 
 def report_title(struct: dict) -> str:
@@ -97,8 +101,19 @@ def governance_todos(struct: dict, governance: dict) -> list[str]:
     for name in struct.get("apps_missing_data") or []:
         reason = (governance.get("missing_reasons") or {}).get(name)
         todos.append(f"数据缺失补采：{name}" + (f"（{reason}）" if reason else ""))
+    grouped: dict[str, set[str]] = {}
     for item in governance.get("unmapped_resources") or []:
-        todos.append(f"资源类别未映射，需归集：{item.get('app_name')} / {item.get('resource')}")
+        app_name = str(item.get("app_name") or "未归集")
+        resource = str(item.get("resource") or "").strip()
+        if resource:
+            grouped.setdefault(app_name, set()).add(resource)
+    for app_name, resources in grouped.items():
+        unique = sorted(resources)
+        examples = "、".join(unique[:5])
+        suffix = f" 等 {len(unique)} 个" if len(unique) > 5 else ""
+        todos.append(
+            f"资源类别未映射，需归集：{app_name}（{len(unique)} 个：{examples}{suffix}）"
+        )
     ungrouped_changes = [c for c in struct.get("changes") or [] if not c.get("app_name")]
     if ungrouped_changes:
         todos.append(f"存在 {len(ungrouped_changes)} 条未归集变更，请补 business_app 关联")
