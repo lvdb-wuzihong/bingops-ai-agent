@@ -59,6 +59,16 @@ def test_rds_selector_falls_back_to_instance_id():
     assert _build_selector(resource, "rds") == "^rm-xxx$"
 
 
+def test_workload_category_selector_is_exact_deployment():
+    """k8s_workload 走 deployment owner_name 精确匹配，不再用 Pod 前缀。"""
+    resource = {
+        "model_code": "k8s_workload",
+        "name": "app-gateway",
+        "fields": {"ip": "10.0.0.9", "namespace": "prod"},
+    }
+    assert _build_selector(resource, "k8s_workload") == "^app-gateway$"
+
+
 def test_render_template_replaces_namespace():
     expr = _render_template(
         'pod=~"{selector}", namespace=~"{namespace}"',

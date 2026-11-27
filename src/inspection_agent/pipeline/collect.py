@@ -479,6 +479,11 @@ def _build_selector(resource: dict[str, Any], category: str) -> str:
     - host/rds/redis：优先 fields.ip/private_ip/instance_id，退回资源名。
     """
     fields = resource.get("fields") or {}
+    if category == "k8s_workload":
+        # Grafana Deployment Overview 口径：按 owner_name 精确匹配 Deployment，
+        # 不再用 Pod 名前缀（避免跨 test/sit 与 ReplicaSet 后缀问题）。
+        name = str(resource.get("name") or "")
+        return f"^{_prom_escape(name)}$" if name else ""
     if category == "pod":
         model_code = str(resource.get("model_code", "")).lower()
         pod_name = fields.get("pod") or fields.get("pod_name")
