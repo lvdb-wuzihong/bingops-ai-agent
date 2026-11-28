@@ -114,6 +114,19 @@ def test_narrative_is_escaped_in_conclusion():
     assert "&lt;script&gt;" in html
 
 
+def test_narrative_urls_are_collapsed_to_link():
+    html = render_html(make_struct(), "证据: http://prom.example.com/graph?g0.expr=disk")
+    assert ">证据链接</a>" in html
+    assert "http://prom.example.com/graph?g0.expr=disk" in html  # href 保留
+
+
+def test_evidence_cell_collapses_promql_and_labels_metric():
+    html = render_html(make_struct())
+    assert "查看 PromQL" in html
+    assert "<details class='expr'>" in html
+    assert "磁盘使用率" in html and "CPU 使用率" in html
+
+
 def test_missing_optional_fields_no_none_leak():
     struct = {
         "report_date": "2026-09-05",

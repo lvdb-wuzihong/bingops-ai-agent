@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import html as _html
+import re
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from .render import fmt, governance_todos, overview_line, report_title
 
@@ -85,6 +87,11 @@ a{color:var(--info);word-break:break-all}
 .clue{margin:2px 0;font-size:12px}
 .clue-type{display:inline-block;background:#eef3fb;border:1px solid #c5d9f1;border-radius:3px;
   padding:0 6px;margin-right:4px;color:var(--info)}
+details.expr{margin-top:4px}
+details.expr summary{cursor:pointer;color:var(--info);font-size:12px}
+details.expr pre{white-space:pre-wrap;word-break:break-all;background:#f8fafc;
+  border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11px;
+  max-width:360px;margin:4px 0 0}
 .anomalies th:nth-child(2),.anomalies td:nth-child(2){min-width:76px}
 .anomalies th:nth-child(3),.anomalies td:nth-child(3){min-width:100px}
 .anomalies th:nth-child(4),.anomalies td:nth-child(4){min-width:90px}
@@ -101,6 +108,17 @@ _STATUS_TONE = {"健康": "ok", "异常": "warn", "数据缺失": "off"}
 _MODE_LABEL = {"llm": "P1 LLM 叙事", "template": "P0 模板拼装"}
 _PERCENT_METRICS = {"cpu", "memory", "disk"}  # 百分比口径，可直接映射为条形宽度
 _UNSAFE_SCHEMES = ("javascript:", "data:", "vbscript:")  # 证据链接触发脚本时降级为文本
+_METRIC_LABELS = {
+    "cpu": "CPU 使用率",
+    "memory": "内存使用率",
+    "disk": "磁盘使用率",
+    "disk_used_percent": "磁盘使用率",
+    "memory_used_percent": "内存使用率",
+    "restarts": "Pod 重启次数",
+    "error_rate": "5xx 错误率",
+    "job_failed": "变更执行失败",
+}
+_URL_RE = re.compile(r"https?://[^\s<>]+")
 
 
 def _esc(value: Any) -> str:
@@ -115,6 +133,44 @@ def _evidence_link(url: Any) -> str:
     if text.strip().lower().startswith(_UNSAFE_SCHEMES):
         return _esc(text)
     return f"<a href='{_esc(text)}'>证据</a>"
+
+
+def _extract_promql(url: str) -> str:
+    """从证据 URL 提取 PromQL（g0.expr 或 query 参数），用于折叠展示。"""
+    try:
+        params = parse_qs(urlparse(url).query)
+    except ValueError:
+        return ""
+    for key in ("g0.expr", "query"):
+        values = params.get(key)
+        if values and values[0].strip():
+            return values[0].strip()
+    return ""
+
+
+def _evidence_cell(url: Any) -> str:
+    """证据单元格：链接 + 折叠的 PromQL，不在表格里铺长 URL。"""
+    link = _evidence_link(url)
+    if not link:
+        return "-"
+    text = "" if url is None else str(url)
+    query = _extract_promql(text)
+    if not query:
+        return link
+    return (
+        f"{link}<details class='expr'><summary>查看 PromQL</summary>"
+        f"<pre>{_esc(query)}</pre></details>"
+    )
+
+
+def _metric_label(metric: str) -> str:
+    return _METRIC_LABELS.get(metric, metric)
+
+
+def _narrative_html(text: str) -> str:
+    """叙事展示：保留原文，长证据 URL 折叠成「证据链接」（href 不变）。"""
+    escaped = _esc(text)
+    return _URL_RE.sub(lambda match: f"<a href='{match.group(0)}'>证据链接</a>", escaped)
 
 
 def _fmt(value: Any) -> str:
@@ -171,10 +227,11 @@ def _finding_item(anomaly: dict) -> str:
     """巡检结论里的一条 finding（GKE 模板 ul.findings 版式）。"""
     severity = str(anomaly.get("severity") or "")
     tone = _SEVERITY_TONE.get(severity, "info")
+    metric_raw = str(anomaly.get("metric") or "")
     title = (
         f"<span class='badge {tone}'>{_esc(severity)}</span> "
         f"{_esc(anomaly.get('app_name'))} / {_esc(anomaly.get('resource_name'))} · "
-        f"{_esc(anomaly.get('metric'))} 观测 {_fmt(anomaly.get('observed'))}"
+        f"{_esc(_metric_label(metric_raw))} 观测 {_fmt(anomaly.get('observed'))}"
     )
     details = [f"阈值 {_fmt(anomaly.get('threshold'))}"]
     if anomaly.get("duration_minutes") is not None:
@@ -196,7 +253,13 @@ def _anomaly_row(anomaly: dict) -> str:
     tone = _SEVERITY_TONE.get(severity, "info")
     app_name = _esc(anomaly.get("app_name"))
     resource = _esc(anomaly.get("resource_name"))
-    metric = _esc(anomaly.get("metric"))
+    metric_raw = str(anomaly.get("metric") or "")
+    metric_label = _esc(_metric_label(metric_raw))
+    metric_extra = (
+        f"<div class='muted'>{_esc(metric_raw)}</div>"
+        if metric_raw and _metric_label(metric_raw) != metric_raw
+        else ""
+    )
     observed = _fmt(anomaly.get("observed"))
     threshold = _fmt(anomaly.get("threshold"))
     if anomaly.get("duration_minutes") is not None:
@@ -204,16 +267,15 @@ def _anomaly_row(anomaly: dict) -> str:
     else:
         duration = "-"
     evidence_raw = "" if anomaly.get("evidence_url") is None else str(anomaly.get("evidence_url"))
-    evidence = _esc(evidence_raw)
     summary = _esc(anomaly.get("summary") or "")
     extra = f"<div>{summary}</div>" if summary else ""
     clues = _clues_block(anomaly)
     return (
         f"<tr><td><span class='badge {tone}'>{_esc(severity)}</span></td>"
-        f"<td>{app_name}</td><td>{resource}</td><td>{metric}</td>"
+        f"<td>{app_name}</td><td>{resource}</td><td>{metric_label}{metric_extra}</td>"
         f"<td class='num'>{_usage_bar(anomaly)}{observed}</td>"
         f"<td class='num'>{threshold}</td><td>{duration}</td>"
-        f"<td>{_evidence_link(evidence_raw)}<div class='muted'>{evidence}</div>{extra}</td>"
+        f"<td>{_evidence_cell(evidence_raw)}{extra}</td>"
         f"<td>{clues}</td></tr>"
     )
 
@@ -221,7 +283,8 @@ def _anomaly_row(anomaly: dict) -> str:
 def _trend_row(risk: dict) -> str:
     app_name = _esc(risk.get("app_name"))
     resource = _esc(risk.get("resource_name"))
-    metric = _esc(risk.get("metric"))
+    metric_raw = str(risk.get("metric") or "")
+    metric = _esc(_metric_label(metric_raw))
     observed = _fmt(risk.get("observed"))
     base = _fmt(risk.get("base_value"))
     direction = str(risk.get("direction") or "up")
@@ -236,7 +299,7 @@ def _trend_row(risk: dict) -> str:
             f"style='width:{_clamp_width(abs(change_value))}%'></span></span>"
         )
     text = _esc(risk.get("trend") or "")
-    evidence_link = _evidence_link(risk.get("evidence_url"))
+    evidence_link = _evidence_cell(risk.get("evidence_url"))
     return (
         f"<tr><td>{app_name}</td><td>{resource}</td><td>{metric}</td>"
         f"<td class='num'>{observed}</td><td class='num'>{base}</td>"
@@ -370,7 +433,10 @@ def _meta_line(struct: dict) -> str:
 def _conclusion(struct: dict, narrative: str | None) -> str:
     """巡检结论：P1 叙事优先，否则用规则产出的 findings 列表（GKE 版式）。"""
     if narrative and narrative.strip():
-        return f"<div class='card'><div class='narrative'>{_esc(narrative.strip())}</div></div>"
+        return (
+            f"<div class='card'><div class='narrative'>"
+            f"{_narrative_html(narrative.strip())}</div></div>"
+        )
     anomalies = sorted(
         struct.get("anomalies") or [],
         key=lambda anomaly: _SEVERITY_ORDER.get(str(anomaly.get("severity")), 9),
