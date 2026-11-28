@@ -127,6 +127,40 @@ def test_evidence_cell_collapses_promql_and_labels_metric():
     assert "磁盘使用率" in html and "CPU 使用率" in html
 
 
+def test_resource_detail_section_renders_metrics():
+    struct = make_struct()
+    struct["resource_metrics"] = [
+        {
+            "app_name": "支付网关",
+            "resource_name": "ecs-pay-01",
+            "category": "host",
+            "metric": "cpu",
+            "avg": 10.5,
+            "max": 85.0,
+            "p95": 70.0,
+            "series_count": 1,
+            "data_status": "ok",
+            "query_error": "",
+        },
+        {
+            "app_name": "支付网关",
+            "resource_name": "ecs-pay-01",
+            "category": "host",
+            "metric": "memory",
+            "avg": None,
+            "max": None,
+            "p95": None,
+            "series_count": 0,
+            "data_status": "no_data",
+            "query_error": "",
+        },
+    ]
+    html = render_html(struct)
+    assert "资源明细（已配置检查项）" in html
+    assert "CPU 使用率" in html and "85%" in html
+    assert "内存使用率" in html and "无数据" in html
+
+
 def test_missing_optional_fields_no_none_leak():
     struct = {
         "report_date": "2026-09-05",

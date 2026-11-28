@@ -27,6 +27,33 @@ def _no_data_reason(app: AppData) -> str | None:
     return None
 
 
+def _resource_metrics(data: ReportData) -> list[dict[str, Any]]:
+    """资源级指标明细（HTML 资源明细表用；不进入 P1 payload 以控制 token）。"""
+    items: list[dict[str, Any]] = []
+    for app in data.apps:
+        for metric in app.metrics:
+            stats = metric.stats
+            if stats is None:
+                status = "query_error" if metric.query_error else "no_data"
+            else:
+                status = "ok"
+            items.append(
+                {
+                    "app_name": app.app_name,
+                    "resource_name": metric.resource_name,
+                    "category": metric.category,
+                    "metric": metric.metric,
+                    "avg": stats.avg if stats else None,
+                    "max": stats.max if stats else None,
+                    "p95": stats.p95 if stats else None,
+                    "series_count": stats.series_count if stats else 0,
+                    "data_status": status,
+                    "query_error": metric.query_error or "",
+                }
+            )
+    return items
+
+
 def build_structured(
     data: ReportData,
     config: AppConfig,
@@ -79,6 +106,7 @@ def build_structured(
         "risks_count": len(risks),
         "changes_count": len(changes),
         "apps_summary": apps_summary,
+        "resource_metrics": _resource_metrics(data),
         "anomalies": anomalies,
         "risks": risks,
         "changes": changes,

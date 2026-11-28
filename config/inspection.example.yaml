@@ -64,28 +64,22 @@ prom_queries:
     # 来源：Grafana Deployment Overview（阿里云模板魔改）的 owner join 口径。
     # 按 deployment 选 Pod（kube_pod_info + kube_replicaset_owner），不再用 Pod 名前缀，
     # 避免跨 test/sit 匹配与 ReplicaSet 后缀导致的 422/空结果。
+    # CPU/内存：先按 container 算利用率再 max by pod；无 limit 的 sidecar 不参与，
+    # 避免 sum 分母缺失导致利用率虚高（>100%）。
     cpu: |
-      100 * sum by (namespace, pod) (
-        rate(container_cpu_usage_seconds_total{
-          namespace=~"{namespace}", container!="", container!~"POD|vector"
-        }[5m])
-        * on(pod) group_left()
-        max by (pod) (
-          label_replace(
-            max(kube_pod_info{
-              namespace=~"{namespace}", created_by_kind="ReplicaSet", pod_ip!=""
-            }) by (created_by_name, pod),
-            "replicaset", "$1", "created_by_name", "(.+)"
+      100 * max by (namespace, pod) (
+        (
+          sum by (namespace, pod, container) (
+            rate(container_cpu_usage_seconds_total{
+              namespace=~"{namespace}", container!="", container!~"POD|vector"
+            }[5m])
           )
-          * on(replicaset) group_left()
-          max(kube_replicaset_owner{
-            namespace=~"{namespace}", owner_kind="Deployment", owner_name=~"{selector}"
-          }) by (replicaset)
+          / on(namespace, pod, container) sum by (namespace, pod, container) (
+            kube_pod_container_resource_limits{
+              resource="cpu", namespace=~"{namespace}", container!="", container!~"POD|vector"
+            }
+          )
         )
-      ) / on(namespace, pod) sum by (namespace, pod) (
-        kube_pod_container_resource_limits{
-          resource="cpu", namespace=~"{namespace}", container!="", container!~"POD|vector"
-        }
         * on(pod) group_left()
         max by (pod) (
           label_replace(
@@ -101,27 +95,19 @@ prom_queries:
         )
       )
     memory: |
-      100 * sum by (namespace, pod) (
-        container_memory_working_set_bytes{
-          namespace=~"{namespace}", container!="", container!~"POD|vector"
-        }
-        * on(pod) group_left()
-        max by (pod) (
-          label_replace(
-            max(kube_pod_info{
-              namespace=~"{namespace}", created_by_kind="ReplicaSet", pod_ip!=""
-            }) by (created_by_name, pod),
-            "replicaset", "$1", "created_by_name", "(.+)"
+      100 * max by (namespace, pod) (
+        (
+          sum by (namespace, pod, container) (
+            container_memory_working_set_bytes{
+              namespace=~"{namespace}", container!="", container!~"POD|vector"
+            }
           )
-          * on(replicaset) group_left()
-          max(kube_replicaset_owner{
-            namespace=~"{namespace}", owner_kind="Deployment", owner_name=~"{selector}"
-          }) by (replicaset)
+          / on(namespace, pod, container) sum by (namespace, pod, container) (
+            kube_pod_container_resource_limits{
+              resource="memory", namespace=~"{namespace}", container!="", container!~"POD|vector"
+            }
+          )
         )
-      ) / on(namespace, pod) sum by (namespace, pod) (
-        kube_pod_container_resource_limits{
-          resource="memory", namespace=~"{namespace}", container!="", container!~"POD|vector"
-        }
         * on(pod) group_left()
         max by (pod) (
           label_replace(
@@ -157,30 +143,36 @@ prom_queries:
       )
   pod:
     # 联调校准：Pod 利用率相对 limit；{namespace} 由资源 fields.namespace 填充（缺失 .*）
-    # sum by 两侧保证 join 每 Pod 唯一序列；container!~"POD|vector" 排除 pause/Vector sidecar
+    # 按 container 算利用率后取 max by pod：无 limit 的容器不参与，避免 sum 分母缺失导致 >100%
     cpu: |
-      100 * sum by (namespace, pod) (
-        rate(container_cpu_usage_seconds_total{
-          namespace=~"{namespace}", pod=~"{selector}",
-          container!="", container!~"POD|vector", image!=""
-        }[5m])
-      ) / on(namespace, pod) sum by (namespace, pod) (
-        kube_pod_container_resource_limits{
-          resource="cpu", namespace=~"{namespace}", pod=~"{selector}",
-          container!~"POD|vector"
-        }
+      100 * max by (namespace, pod) (
+        sum by (namespace, pod, container) (
+          rate(container_cpu_usage_seconds_total{
+            namespace=~"{namespace}", pod=~"{selector}",
+            container!="", container!~"POD|vector", image!=""
+          }[5m])
+        )
+        / on(namespace, pod, container) sum by (namespace, pod, container) (
+          kube_pod_container_resource_limits{
+            resource="cpu", namespace=~"{namespace}", pod=~"{selector}",
+            container!~"POD|vector"
+          }
+        )
       )
     memory: |
-      100 * sum by (namespace, pod) (
-        container_memory_working_set_bytes{
-          namespace=~"{namespace}", pod=~"{selector}",
-          container!~"POD|vector"
-        }
-      ) / on(namespace, pod) sum by (namespace, pod) (
-        kube_pod_container_resource_limits{
-          resource="memory", namespace=~"{namespace}", pod=~"{selector}",
-          container!~"POD|vector"
-        }
+      100 * max by (namespace, pod) (
+        sum by (namespace, pod, container) (
+          container_memory_working_set_bytes{
+            namespace=~"{namespace}", pod=~"{selector}",
+            container!~"POD|vector"
+          }
+        )
+        / on(namespace, pod, container) sum by (namespace, pod, container) (
+          kube_pod_container_resource_limits{
+            resource="memory", namespace=~"{namespace}", pod=~"{selector}",
+            container!~"POD|vector"
+          }
+        )
       )
     restarts: |
       increase(kube_pod_container_status_restarts_total{

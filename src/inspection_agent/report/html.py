@@ -92,6 +92,8 @@ details.expr summary{cursor:pointer;color:var(--info);font-size:12px}
 details.expr pre{white-space:pre-wrap;word-break:break-all;background:#f8fafc;
   border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11px;
   max-width:360px;margin:4px 0 0}
+.resource-scroll{max-height:520px;overflow:auto}
+.resources td:first-child,.resources td:nth-child(2){min-width:110px}
 .anomalies th:nth-child(2),.anomalies td:nth-child(2){min-width:76px}
 .anomalies th:nth-child(3),.anomalies td:nth-child(3){min-width:100px}
 .anomalies th:nth-child(4),.anomalies td:nth-child(4){min-width:90px}
@@ -167,6 +169,56 @@ def _metric_label(metric: str) -> str:
     return _METRIC_LABELS.get(metric, metric)
 
 
+def _metric_unit(metric: str) -> str:
+    if metric in _PERCENT_METRICS or metric.endswith("_percent"):
+        return "%"
+    return ""
+
+
+def _value_unit(value: Any, unit: str) -> str:
+    return "-" if value is None else f"{_fmt(value)}{unit}"
+
+
+def _resource_status(item: dict) -> str:
+    status = str(item.get("data_status") or "")
+    error = str(item.get("query_error") or "")
+    if status == "ok":
+        return "<span class='badge ok'>有数据</span>"
+    if status == "query_error":
+        title = f" title='{_esc(error)}'" if error else ""
+        return f"<span class='badge crit'{title}>查询失败</span>"
+    return "<span class='badge off'>无数据</span>"
+
+
+def _resource_row(item: dict) -> str:
+    app_name = _esc(item.get("app_name") or "")
+    resource = _esc(item.get("resource_name") or "")
+    category = _esc(item.get("category") or "")
+    metric_raw = str(item.get("metric") or "")
+    metric = _esc(_metric_label(metric_raw))
+    unit = _metric_unit(metric_raw)
+    avg = _value_unit(item.get("avg"), unit)
+    peak = _value_unit(item.get("max"), unit)
+    p95 = _value_unit(item.get("p95"), unit)
+    return (
+        f"<tr><td>{app_name}</td><td>{resource}<div class='muted'>{category}</div></td>"
+        f"<td>{metric}</td><td class='num'>{avg}</td><td class='num'>{peak}</td>"
+        f"<td class='num'>{p95}</td><td>{_resource_status(item)}</td></tr>"
+    )
+
+
+def _resource_section(items: list[dict]) -> str:
+    rows = "".join(_resource_row(item) for item in items)
+    return (
+        "<div class='card'><p class='muted'>CPU / 内存 / 磁盘为相对 limit 的百分比，"
+        ">100% 表示超过 limit；重启次数为窗口内增量。无数据/查询失败会显式标注。</p>"
+        "<div class='scroll resource-scroll'><table class='resources'><thead><tr>"
+        "<th>应用</th><th>资源</th><th>指标</th><th class='num'>均值</th>"
+        "<th class='num'>最大</th><th class='num'>P95</th><th>状态</th>"
+        "</tr></thead><tbody>" + rows + "</tbody></table></div></div>"
+    )
+
+
 def _narrative_html(text: str) -> str:
     """叙事展示：保留原文，长证据 URL 折叠成「证据链接」（href 不变）。"""
     escaped = _esc(text)
@@ -231,9 +283,10 @@ def _finding_item(anomaly: dict) -> str:
     title = (
         f"<span class='badge {tone}'>{_esc(severity)}</span> "
         f"{_esc(anomaly.get('app_name'))} / {_esc(anomaly.get('resource_name'))} · "
-        f"{_esc(_metric_label(metric_raw))} 观测 {_fmt(anomaly.get('observed'))}"
+        f"{_esc(_metric_label(metric_raw))} 观测 "
+        f"{_value_unit(anomaly.get('observed'), _metric_unit(metric_raw))}"
     )
-    details = [f"阈值 {_fmt(anomaly.get('threshold'))}"]
+    details = [f"阈值 {_value_unit(anomaly.get('threshold'), _metric_unit(metric_raw))}"]
     if anomaly.get("duration_minutes") is not None:
         details.append(f"持续 {_fmt(anomaly.get('duration_minutes'))} 分钟")
     if anomaly.get("summary"):
@@ -260,8 +313,9 @@ def _anomaly_row(anomaly: dict) -> str:
         if metric_raw and _metric_label(metric_raw) != metric_raw
         else ""
     )
-    observed = _fmt(anomaly.get("observed"))
-    threshold = _fmt(anomaly.get("threshold"))
+    unit = _metric_unit(metric_raw)
+    observed = _value_unit(anomaly.get("observed"), unit)
+    threshold = _value_unit(anomaly.get("threshold"), unit)
     if anomaly.get("duration_minutes") is not None:
         duration = _fmt(anomaly.get("duration_minutes")) + " 分钟"
     else:
@@ -285,8 +339,9 @@ def _trend_row(risk: dict) -> str:
     resource = _esc(risk.get("resource_name"))
     metric_raw = str(risk.get("metric") or "")
     metric = _esc(_metric_label(metric_raw))
-    observed = _fmt(risk.get("observed"))
-    base = _fmt(risk.get("base_value"))
+    unit = _metric_unit(metric_raw)
+    observed = _value_unit(risk.get("observed"), unit)
+    base = _value_unit(risk.get("base_value"), unit)
     direction = str(risk.get("direction") or "up")
     arrow = "&#9650;" if direction == "up" else "&#9660;"
     tone = "up" if direction == "up" else "down"
@@ -476,6 +531,11 @@ def render_html(struct: dict, narrative: str | None = None) -> str:
         chips = "".join(_app_chip(app, reasons) for app in apps_summary)
         parts.append("<h2>应用状态</h2>")
         parts.append(f"<div class='card'><div class='chips'>{chips}</div></div>")
+
+    resource_metrics = struct.get("resource_metrics") or []
+    if resource_metrics:
+        parts.append("<h2>资源明细（已配置检查项）</h2>")
+        parts.append(_resource_section(resource_metrics))
 
     anomalies = sorted(
         struct.get("anomalies") or [],

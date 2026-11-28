@@ -64,6 +64,29 @@ def test_no_metrics_mark_app_data_missing():
     assert "无指标数据" in struct["governance"]["missing_reasons"]["A"]
 
 
+def test_resource_metrics_include_stats_and_status():
+    app = AppData(
+        app_id=1,
+        app_name="A",
+        app_code="a",
+        team="t",
+        metrics=[
+            make_snapshot(stats=WindowStats(avg=1.5, max=2.5, p95=2.0, series_count=3)),
+            make_snapshot(stats=None, error="timeout"),
+        ],
+    )
+    struct = build_structured(
+        make_report([app]), None, [], [], datetime.now(timezone.utc)  # type: ignore[arg-type]
+    )
+    items = struct["resource_metrics"]
+    assert len(items) == 2
+    assert items[0]["resource_name"] == "r"
+    assert items[0]["avg"] == 1.5 and items[0]["max"] == 2.5
+    assert items[0]["data_status"] == "ok"
+    assert items[1]["data_status"] == "query_error"
+    assert "timeout" in items[1]["query_error"]
+
+
 def test_unmapped_resources_deduped():
     app = AppData(
         app_id=1,
