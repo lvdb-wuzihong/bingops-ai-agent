@@ -105,6 +105,45 @@ def test_unmapped_resources_deduped():
     ]
 
 
+def test_k8s_resource_without_namespace_cluster_is_governed():
+    app = AppData(
+        app_id=1,
+        app_name="A",
+        app_code="a",
+        team="t",
+        resources=[{"name": "r", "fields": {}}],
+        metrics=[make_snapshot(stats=WindowStats(avg=1, max=1, p95=1, series_count=1))],
+    )
+    struct = build_structured(
+        make_report([app]), None, [], [], datetime.now(timezone.utc)  # type: ignore[arg-type]
+    )
+    assert struct["governance"]["unscoped_resources"] == [
+        {"app_name": "A", "resource": "r", "missing": ["namespace", "cluster"]}
+    ]
+    todos = governance_todos(struct, struct["governance"])
+    assert any("CMDB 资源缺少" in todo for todo in todos)
+
+
+def test_unmapped_resources_keep_model_code():
+    app = AppData(
+        app_id=1,
+        app_name="A",
+        app_code="a",
+        team="t",
+        metrics=[make_snapshot(stats=WindowStats(avg=1, max=1, p95=1, series_count=1))],
+        unmapped_resources=["juice-job-prod"],
+        unmapped_details=[{"name": "juice-job-prod", "model_code": "k8s_service"}],
+    )
+    struct = build_structured(
+        make_report([app]), None, [], [], datetime.now(timezone.utc)  # type: ignore[arg-type]
+    )
+    assert struct["governance"]["unmapped_resources"] == [
+        {"app_name": "A", "resource": "juice-job-prod", "model_code": "k8s_service"}
+    ]
+    todos = governance_todos(struct, struct["governance"])
+    assert "k8s_service" in todos[0]
+
+
 def test_governance_todos_group_unmapped_by_app():
     struct = {
         "apps_missing_data": [],

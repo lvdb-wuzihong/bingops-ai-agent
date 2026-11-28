@@ -194,6 +194,10 @@ def _resource_row(item: dict) -> str:
     app_name = _esc(item.get("app_name") or "")
     resource = _esc(item.get("resource_name") or "")
     category = _esc(item.get("category") or "")
+    namespace = _esc(item.get("namespace") or "")
+    cluster = _esc(item.get("cluster") or "")
+    scope_text = " / ".join(part for part in (namespace, cluster) if part)
+    scope_html = f"{category} · {scope_text}" if scope_text else f"{category} · namespace/cluster 未配置"
     metric_raw = str(item.get("metric") or "")
     metric = _esc(_metric_label(metric_raw))
     unit = _metric_unit(metric_raw)
@@ -201,7 +205,7 @@ def _resource_row(item: dict) -> str:
     peak = _value_unit(item.get("max"), unit)
     p95 = _value_unit(item.get("p95"), unit)
     return (
-        f"<tr><td>{app_name}</td><td>{resource}<div class='muted'>{category}</div></td>"
+        f"<tr><td>{app_name}</td><td>{resource}<div class='muted'>{scope_html}</div></td>"
         f"<td>{metric}</td><td class='num'>{avg}</td><td class='num'>{peak}</td>"
         f"<td class='num'>{p95}</td><td>{_resource_status(item)}</td></tr>"
     )

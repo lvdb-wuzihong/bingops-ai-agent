@@ -69,6 +69,7 @@ class AppData:
     resources: list[dict[str, Any]] = field(default_factory=list)
     metrics: list[MetricSnapshot] = field(default_factory=list)
     unmapped_resources: list[str] = field(default_factory=list)
+    unmapped_details: list[dict[str, str]] = field(default_factory=list)
     changes: list[dict[str, Any]] = field(default_factory=list)
     missing_reason: str | None = None  # 非 None = 数据缺失应用（容错产物）
 
@@ -245,6 +246,52 @@ async def _collect_app(
     return app
 
 
+async def _enrich_resource_details(app: AppData, config: AppConfig, bingops: Any) -> None:
+    """按资源 id 拉 CMDB 详情，补齐 namespace/cluster；失败仅降级，不影响巡检。"""
+    detail_fn = getattr(bingops, "get_resource_detail", None)
+    if not callable(detail_fn):
+        return
+    targets = []
+    for resource in app.resources:
+        category = config.category_by_model.get(str(resource.get("model_code", "")).lower())
+        if category not in {"k8s_workload", "pod"}:
+            continue
+        if config.scope.resource_namespace(resource) and config.scope.resource_cluster(resource):
+            continue
+        if resource.get("id") is None:
+            continue
+        targets.append(resource)
+    if not targets:
+        return
+
+    semaphore = asyncio.Semaphore(4)
+
+    async def enrich(resource: dict[str, Any]) -> None:
+        try:
+            async with semaphore:
+                detail = await detail_fn(resource.get("id"))
+        except Exception as exc:  # noqa: BLE001 CMDB 详情失败降级，巡检继续
+            logger.debug(
+                "CMDB 资源详情拉取失败: app=%s name=%s: %s",
+                app.app_name,
+                resource.get("name"),
+                exc,
+            )
+            return
+        if not isinstance(detail, dict):
+            return
+        resource["cmdb_detail"] = detail
+        logger.debug(
+            "CMDB 资源详情补齐: app=%s name=%s namespace=%s cluster=%s",
+            app.app_name,
+            resource.get("name"),
+            config.scope.resource_namespace(resource),
+            config.scope.resource_cluster(resource),
+        )
+
+    await asyncio.gather(*(enrich(resource) for resource in targets))
+
+
 async def _app_inner(
     app: AppData, config: AppConfig, sources: Sources,
     window_start: datetime, window_end: datetime,
@@ -252,6 +299,8 @@ async def _app_inner(
     overview = await sources.bingops.get_app_overview(app.app_id)
     resources = overview.get("resources") if isinstance(overview, dict) else None
     app.resources = [r for r in (resources or []) if isinstance(r, dict)]
+    # CMDB 资源清单往往只有摘要；按资源 id 拉详情补齐 namespace/cluster（缺失时，不阻塞巡检）
+    await _enrich_resource_details(app, config, sources.bingops)
 
     # 多监控源定向巡检：按应用覆盖 → team 路由 → 兑底实例（指标与趋势同源）
     prom = sources.prometheus_for(app.team, app.app_name, app.app_code)
@@ -274,7 +323,9 @@ async def _app_inner(
         category = config.category_by_model.get(model_code)
         if category is None:
             # 未映射资源：治理信号（待办建议输出），与场景 6 无主资源清单同源
-            app.unmapped_resources.append(str(resource.get("name") or resource.get("id")))
+            name = str(resource.get("name") or resource.get("id"))
+            app.unmapped_resources.append(name)
+            app.unmapped_details.append({"name": name, "model_code": model_code})
             if model_code:
                 logger.debug(
                     "资源类别未映射: app=%s name=%s model_code=%r（请补充到 category_by_model）",
@@ -289,6 +340,25 @@ async def _app_inner(
                     sorted(resource.keys()),
                 )
             continue
+        if category in {"k8s_workload", "pod"}:
+            missing = [
+                label
+                for label, value in (
+                    ("namespace", config.scope.resource_namespace(resource)),
+                    ("cluster", config.scope.resource_cluster(resource)),
+                )
+                if not value
+            ]
+            if missing:
+                fields = resource.get("fields")
+                field_keys = sorted(fields) if isinstance(fields, dict) else type(fields).__name__
+                logger.debug(
+                    "CMDB 资源缺少 %s: app=%s name=%s fields_keys=%s（PromQL 将退化为 .*）",
+                    "/".join(missing),
+                    app.app_name,
+                    resource.get("name"),
+                    field_keys,
+                )
         for check in config.checks.get(category, []):
             if check == "error_rate":
                 continue  # 应用级检查，循环外统一处理
@@ -365,7 +435,8 @@ async def _query_metric(
         template,
         selector,
         config.window_hours,
-        namespace=_build_namespace(resource),
+        namespace=_build_namespace(resource, config.scope),
+        cluster=_build_cluster(resource, config.scope),
     )
     return await _run_metric_query(
         prom, app, resource_id=resource.get("id"), resource_name=str(resource.get("name") or ""),
@@ -447,25 +518,47 @@ async def _query_daily(
 
 
 def _render_template(
-    template: str, selector: str, window_hours: int, label: str = "", namespace: str = ".*"
+    template: str,
+    selector: str,
+    window_hours: int,
+    label: str = "",
+    namespace: str = ".*",
+    cluster: str = ".*",
 ) -> str:
     """渲染 PromQL 模板：用 replace 而非 str.format——模板含 PromQL 字面 {}，format 会解析失败。"""
     text = template.replace("{selector}", selector).replace("{window}", _window_token(window_hours))
-    text = text.replace("{namespace}", namespace)
+    text = text.replace("{namespace}", namespace).replace("{cluster}", cluster)
     if label:
         text = text.replace("{label}", label)
     return text
 
 
-def _build_namespace(resource: dict[str, Any]) -> str:
-    """K8s 资源的 namespace 过滤值；缺失时用 .*（不加限制，兼容旧模板）。"""
-    fields = resource.get("fields") or {}
-    value = (
-        fields.get("namespace")
-        or fields.get("namespace_name")
-        or fields.get("k8s_namespace")
-    )
-    return _prom_escape(str(value)) if value else ".*"
+def _build_namespace(resource: dict[str, Any], scope: Any = None) -> str:
+    """K8s 资源 namespace 过滤值：fields → scope.namespace_map → .*。"""
+    value = scope.resource_namespace(resource) if scope is not None else ""
+    if not value:
+        fields = resource.get("fields") or {}
+        value = str(
+            fields.get("namespace")
+            or fields.get("namespace_name")
+            or fields.get("k8s_namespace")
+            or ""
+        ).strip()
+    return _prom_escape(value) if value else ".*"
+
+
+def _build_cluster(resource: dict[str, Any], scope: Any = None) -> str:
+    """K8s 资源 cluster 过滤值：fields → scope.cluster_map → .*。"""
+    value = scope.resource_cluster(resource) if scope is not None else ""
+    if not value:
+        fields = resource.get("fields") or {}
+        value = str(
+            fields.get("cluster")
+            or fields.get("cluster_name")
+            or fields.get("k8s_cluster")
+            or ""
+        ).strip()
+    return _prom_escape(value) if value else ".*"
 
 
 _K8S_WORKLOAD_MODELS = {

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from inspection_agent.config import ScopeConfig
 from inspection_agent.pipeline.collect import (
+    _build_cluster,
     _build_namespace,
     _build_selector,
     _render_template,
@@ -77,6 +79,27 @@ def test_render_template_replaces_namespace():
         namespace="prod",
     )
     assert expr == 'pod=~"^app-order$", namespace=~"prod"'
+
+
+def test_render_template_replaces_cluster():
+    expr = _render_template(
+        'namespace=~"{namespace}", cluster=~"{cluster}"',
+        "^app-order$",
+        24,
+        namespace="prod",
+        cluster="gz-ack",
+    )
+    assert expr == 'namespace=~"prod", cluster=~"gz-ack"'
+
+
+def test_namespace_cluster_from_scope_map():
+    scope = ScopeConfig(
+        namespace_map={"juice-job-prod": "povison-plus-prod"},
+        cluster_map={"juice-job-prod": "gz-ack"},
+    )
+    resource = {"name": "juice-job-prod", "fields": {}}
+    assert _build_namespace(resource, scope) == "povison-plus-prod"
+    assert _build_cluster(resource, scope) == "gz-ack"
 
 
 def test_namespace_from_resource_fields():

@@ -27,9 +27,10 @@ def _no_data_reason(app: AppData) -> str | None:
     return None
 
 
-def _resource_metrics(data: ReportData) -> list[dict[str, Any]]:
+def _resource_metrics(data: ReportData, config: AppConfig | None) -> list[dict[str, Any]]:
     """资源级指标明细（HTML 资源明细表用；不进入 P1 payload 以控制 token）。"""
     items: list[dict[str, Any]] = []
+    scope = config.scope if config is not None else None
     for app in data.apps:
         for metric in app.metrics:
             stats = metric.stats
@@ -37,12 +38,22 @@ def _resource_metrics(data: ReportData) -> list[dict[str, Any]]:
                 status = "query_error" if metric.query_error else "no_data"
             else:
                 status = "ok"
+            resource = next(
+                (
+                    r
+                    for r in app.resources
+                    if str(r.get("name") or "") == metric.resource_name
+                ),
+                None,
+            )
             items.append(
                 {
                     "app_name": app.app_name,
                     "resource_name": metric.resource_name,
                     "category": metric.category,
                     "metric": metric.metric,
+                    "namespace": scope.resource_namespace(resource) if resource and scope else "",
+                    "cluster": scope.resource_cluster(resource) if resource and scope else "",
                     "avg": stats.avg if stats else None,
                     "max": stats.max if stats else None,
                     "p95": stats.p95 if stats else None,
@@ -87,14 +98,44 @@ def build_structured(
             {"app_name": app.app_name, "status": status, "anomalies": count}
         )
 
-    unmapped = sorted(
-        {
-            (app.app_name, str(name).strip())
-            for app in data.apps
-            for name in app.unmapped_resources
-            if str(name).strip()
-        }
-    )
+    unmapped: set[tuple[str, str, str]] = set()
+    for app in data.apps:
+        details = app.unmapped_details or [
+            {"name": name, "model_code": ""} for name in app.unmapped_resources
+        ]
+        for detail in details:
+            name = str(detail.get("name") or "").strip()
+            model = str(detail.get("model_code") or "").strip()
+            if name:
+                unmapped.add((app.app_name, name, model))
+
+    unmapped_items: list[dict[str, str]] = []
+    for app_name, resource, model in sorted(unmapped):
+        item = {"app_name": app_name, "resource": resource}
+        if model:
+            item["model_code"] = model  # 同名资源可能 workload/service 都存在，带模型避免误读
+        unmapped_items.append(item)
+
+    resource_metrics = _resource_metrics(data, config)
+    unscoped: list[dict[str, Any]] = []
+    seen_unscoped: set[tuple[str, str]] = set()
+    for item in resource_metrics:
+        if item.get("category") not in {"k8s_workload", "pod"}:
+            continue
+        missing = [
+            label
+            for label in ("namespace", "cluster")
+            if not str(item.get(label) or "").strip()
+        ]
+        if not missing:
+            continue
+        key = (str(item.get("app_name") or ""), str(item.get("resource_name") or ""))
+        if key in seen_unscoped:
+            continue
+        seen_unscoped.add(key)
+        unscoped.append(
+            {"app_name": key[0], "resource": key[1], "missing": missing}
+        )
 
     return {
         "report_date": data.report_date,
@@ -106,16 +147,14 @@ def build_structured(
         "risks_count": len(risks),
         "changes_count": len(changes),
         "apps_summary": apps_summary,
-        "resource_metrics": _resource_metrics(data),
+        "resource_metrics": resource_metrics,
         "anomalies": anomalies,
         "risks": risks,
         "changes": changes,
         "governance": {
             "missing_reasons": missing_reasons,
-            "unmapped_resources": [
-                {"app_name": app_name, "resource": resource}
-                for app_name, resource in unmapped
-            ],
+            "unmapped_resources": unmapped_items,
+            "unscoped_resources": unscoped,
             "changes_domain_error": data.changes_domain_error,
             "truncated_teams": list(data.truncated_teams),
         },

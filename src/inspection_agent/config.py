@@ -150,6 +150,39 @@ class CluesConfig:
     per_anomaly_timeout_sec: float = 10.0
 
 
+_NAMESPACE_KEYS = frozenset({"namespace", "namespace_name", "k8s_namespace", "ns"})
+_CLUSTER_KEYS = frozenset({"cluster", "cluster_name", "k8s_cluster"})
+
+
+def _find_resource_value(node: Any, keys: frozenset[str], depth: int = 0) -> str:
+    """在 CMDB 资源 JSON 中递归找 namespace/cluster（兼容 fields 嵌套/labels/attributes）。"""
+    if depth > 4:
+        return ""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if str(key).strip().lower() in keys and not isinstance(value, (dict, list)):
+                text = str(value).strip()
+                if text:
+                    return text
+        for value in node.values():
+            found = _find_resource_value(value, keys, depth + 1)
+            if found:
+                return found
+    elif isinstance(node, list):
+        for value in node[:50]:
+            found = _find_resource_value(value, keys, depth + 1)
+            if found:
+                return found
+    return ""
+
+
+def _provider_namespace(resource: dict[str, Any]) -> str:
+    """从 CMDB provider_id（cluster/namespace/name）解析 namespace。"""
+    provider = str(resource.get("provider_id") or resource.get("providerId") or "").strip()
+    parts = [part.strip() for part in provider.split("/") if part.strip()]
+    return parts[-2] if len(parts) >= 3 else ""
+
+
 @dataclass(frozen=True)
 class ScopeConfig:
     """巡检资源范围过滤（生产巡检用；未配置=全量）。"""
@@ -157,15 +190,32 @@ class ScopeConfig:
     include_namespaces: tuple[str, ...] = ()
     include_name_regex: str = ""
     exclude_name_regex: str = ""
+    namespace_map: dict[str, str] = field(default_factory=dict)
+    cluster_map: dict[str, str] = field(default_factory=dict)
+
+    def resource_namespace(self, resource: dict[str, Any]) -> str:
+        """CMDB 优先：fields/嵌套字段 → 临时 namespace_map。"""
+        fields = resource.get("fields") or {}
+        value = (
+            _find_resource_value(fields, _NAMESPACE_KEYS)
+            or _find_resource_value(resource, _NAMESPACE_KEYS)
+            or _provider_namespace(resource)
+            or self.namespace_map.get(str(resource.get("name") or ""))
+        )
+        return str(value or "").strip()
+
+    def resource_cluster(self, resource: dict[str, Any]) -> str:
+        """CMDB 优先：fields/嵌套字段 → 临时 cluster_map。"""
+        fields = resource.get("fields") or {}
+        value = (
+            _find_resource_value(fields, _CLUSTER_KEYS)
+            or _find_resource_value(resource, _CLUSTER_KEYS)
+            or self.cluster_map.get(str(resource.get("name") or ""))
+        )
+        return str(value or "").strip()
 
     def matches(self, resource: dict[str, Any]) -> bool:
-        fields = resource.get("fields") or {}
-        namespace = str(
-            fields.get("namespace")
-            or fields.get("namespace_name")
-            or fields.get("k8s_namespace")
-            or ""
-        ).strip()
+        namespace = self.resource_namespace(resource)
         if self.include_namespaces and namespace not in self.include_namespaces:
             return False
         name = str(resource.get("name") or "")
@@ -458,7 +508,23 @@ def _scope_config(raw: object) -> ScopeConfig:
         include_namespaces=namespaces,
         include_name_regex=include_name,
         exclude_name_regex=exclude_name,
+        namespace_map=_str_map(raw.get("namespace_map"), "scope.namespace_map"),
+        cluster_map=_str_map(raw.get("cluster_map"), "scope.cluster_map"),
     )
+
+
+def _str_map(raw: object, label: str) -> dict[str, str]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{label} 必须为映射（资源名 → 值）")
+    result: dict[str, str] = {}
+    for key, value in raw.items():
+        name = str(key).strip()
+        text = str(value).strip()
+        if name and text:
+            result[name] = text
+    return result
 
 
 def _warn_env_fields(section: str, raw: dict, fields: tuple[str, ...]) -> None:

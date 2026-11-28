@@ -5,6 +5,7 @@ MCP 工具只留给 bot。端点/参数已按平台源码核对
 （bingops/api/v1/{cmdb/apps,jobs,tickets,cmdb/relationships}.py）：
 - GET /api/v1/cmdb/apps?team&page&page_size          （权限 cmdb_app:list）
 - GET /api/v1/cmdb/apps/{id}、/cmdb/apps/{id}/resources
+- GET /api/v1/cmdb/resources/{id}（详情，含扩展属性；缺失时回落 /detail）
 - GET /api/v1/jobs/executions?status&runbook_id&page&page_size  （权限 job:list；无时间参数，客户端过滤）
 - GET /api/v1/tickets?ticket_type=change&page&page_size（权限 ticket:list）
 - GET /api/v1/cmdb/resources/{id}/topology?depth     （权限 cmdb_resource:list；nodes+edges）
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .errors import PlatformError
 from .platform_client import PlatformClient
 
 
@@ -36,6 +38,23 @@ class BingopsSource:
         overview = dict(app) if isinstance(app, dict) else {}
         overview["resources"] = _page_items(resources) if not isinstance(resources, list) else resources
         return overview
+
+    async def get_resource_detail(self, resource_id: int | str) -> dict[str, Any]:
+        """资源详情：补齐资源清单里没有的 namespace/cluster 等扩展属性。"""
+        last: Exception | None = None
+        for path in (
+            f"/api/v1/cmdb/resources/{resource_id}",
+            f"/api/v1/cmdb/resources/{resource_id}/detail",
+        ):
+            try:
+                return await self._client.get(path)
+            except PlatformError as exc:
+                last = exc
+                if "HTTP 404" not in str(exc):
+                    raise
+        if last is not None:
+            raise last
+        raise PlatformError(f"资源详情接口不可用: {resource_id}")
 
     async def get_topology(self, resource_id: int, depth: int = 2) -> dict[str, Any]:
         """资源拓扑子图（nodes + edges）；depth 由调用方收敛（≤3，平台硬顶 3）。"""

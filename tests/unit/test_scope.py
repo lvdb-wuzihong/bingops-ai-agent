@@ -21,6 +21,38 @@ def test_scope_include_namespaces():
     assert not scope.matches({"name": "a", "fields": {}})
 
 
+def test_scope_namespace_and_cluster_map():
+    scope = ScopeConfig(
+        namespace_map={"juice-job-prod": "povison-plus-prod"},
+        cluster_map={"juice-job-prod": "gz-ack"},
+    )
+    resource = {"name": "juice-job-prod", "fields": {}}
+    assert scope.resource_namespace(resource) == "povison-plus-prod"
+    assert scope.resource_cluster(resource) == "gz-ack"
+    assert scope.matches(resource)
+
+
+def test_scope_finds_nested_cmdb_fields():
+    scope = ScopeConfig()
+    resource = {
+        "name": "juice-job-prod",
+        "fields": {"k8s": {"namespace": "prod-ns"}},
+        "labels": {"cluster": "gz-ack"},
+    }
+    assert scope.resource_namespace(resource) == "prod-ns"
+    assert scope.resource_cluster(resource) == "gz-ack"
+
+
+def test_scope_parses_provider_id_namespace():
+    scope = ScopeConfig()
+    resource = {
+        "name": "juice-job-prod",
+        "provider_id": "ack-prod-cluster/production/juice-job-prod",
+        "fields": {},
+    }
+    assert scope.resource_namespace(resource) == "production"
+
+
 def test_evidence_base_strips_vmui_suffix():
     source = PrometheusSource(
         "https://vmselect.example.com/select/0/prometheus",

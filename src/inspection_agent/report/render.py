@@ -113,8 +113,10 @@ def governance_todos(struct: dict, governance: dict) -> list[str]:
     for item in governance.get("unmapped_resources") or []:
         app_name = str(item.get("app_name") or "未归集")
         resource = str(item.get("resource") or "").strip()
+        model = str(item.get("model_code") or "").strip()
         if resource:
-            grouped.setdefault(app_name, set()).add(resource)
+            label = f"{resource}（{model or 'model_code 缺失'}）"
+            grouped.setdefault(app_name, set()).add(label)
     for app_name, resources in grouped.items():
         unique = sorted(resources)
         examples = "、".join(unique[:5])
@@ -122,6 +124,15 @@ def governance_todos(struct: dict, governance: dict) -> list[str]:
         todos.append(
             f"资源类别未映射，需归集：{app_name}（{len(unique)} 个：{examples}{suffix}）"
         )
+    for item in governance.get("unscoped_resources") or []:
+        app_name = str(item.get("app_name") or "未归集")
+        resource = str(item.get("resource") or "").strip()
+        missing = "/".join(str(x) for x in (item.get("missing") or []) if x)
+        if resource:
+            todos.append(
+                f"CMDB 资源缺少 {missing or 'namespace/cluster'}：{app_name}/{resource}；"
+                "PromQL 已退化为 .*，可能跨集群/环境，请补齐 CMDB 字段"
+            )
     ungrouped_changes = [c for c in struct.get("changes") or [] if not c.get("app_name")]
     if ungrouped_changes:
         todos.append(f"存在 {len(ungrouped_changes)} 条未归集变更，请补 business_app 关联")
