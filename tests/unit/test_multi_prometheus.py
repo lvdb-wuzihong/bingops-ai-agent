@@ -61,6 +61,16 @@ def test_route_to_unknown_instance_rejected(tmp_path):
         load_config(_write(tmp_path, yaml_text))
 
 
+def test_app_route_to_unknown_instance_rejected(tmp_path):
+    yaml_text = _MIN_YAML.replace(
+        "external:\n  prometheus:\n    base_url: http://prom-old:9090",
+        "external:\n  prometheus:\n    neibu: {base_url: 'http://vm-neibu:8428'}\n"
+        "prometheus_app_routes:\n  juice-job: 不存在的实例",
+    )
+    with pytest.raises(ConfigError, match="不存在于 external.prometheus"):
+        load_config(_write(tmp_path, yaml_text))
+
+
 def test_instance_missing_base_url_rejected(tmp_path):
     yaml_text = _MIN_YAML.replace(
         "external:\n  prometheus:\n    base_url: http://prom-old:9090",
@@ -73,7 +83,7 @@ def test_instance_missing_base_url_rejected(tmp_path):
 # ---------------------------------------------------------------- prometheus_for 路由
 
 
-def _sources(instances, routes, default):
+def _sources(instances, routes, default, app_routes=None):
     return Sources(
         bingops=None,  # type: ignore[arg-type]  # 路由逻辑不依赖 bingops
         prometheus={
@@ -81,6 +91,7 @@ def _sources(instances, routes, default):
         },
         default_prometheus=default,
         prometheus_routes=routes,
+        prometheus_app_routes=app_routes or {},
         gitlab=None,
     )
 
@@ -96,6 +107,19 @@ def test_prometheus_for_bad_route_falls_back():
     """路由指向不存在实例（config 层已拦，双保险兑底）不抛错。"""
     sources = _sources(["neibu"], {"某团队": "ghost"}, "neibu")
     assert sources.prometheus_for("某团队") == "prom-source-neibu"
+
+
+def test_prometheus_for_app_route_overrides_team():
+    """应用级路由优先于团队路由（juice-job 单独去另一台 VM）。"""
+    sources = _sources(
+        ["neibu", "waibu"],
+        {"对外团队": "waibu"},
+        "neibu",
+        {"juice-job": "neibu"},
+    )
+    assert sources.prometheus_for("对外团队", "juice-job") == "prom-source-neibu"
+    assert sources.prometheus_for("对外团队", "其他应用") == "prom-source-waibu"
+    assert sources.prometheus_for("对内团队", "其他应用") == "prom-source-neibu"
 
 
 def test_single_instance_config_builds_default_sources(tmp_path):

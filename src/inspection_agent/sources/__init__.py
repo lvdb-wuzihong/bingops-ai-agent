@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..config import AppConfig, ExternalEndpointConfig
 from .bingops import BingopsSource
@@ -37,10 +37,15 @@ class Sources:
     default_prometheus: str
     prometheus_routes: dict[str, str]
     gitlab: GitLabSource | None
+    prometheus_app_routes: dict[str, str] = field(default_factory=dict)
 
-    def prometheus_for(self, team: str) -> PrometheusSource:
-        """按应用 team 定向取监控实例；未路由/路由缺失时兑底 default 实例。"""
-        name = self.prometheus_routes.get(team, self.default_prometheus)
+    def prometheus_for(self, team: str, app_name: str = "", app_code: str = "") -> PrometheusSource:
+        """按应用覆盖 → 团队 → 兑底实例的顺序选监控源。"""
+        name = (
+            self.prometheus_app_routes.get(app_name)
+            or self.prometheus_app_routes.get(app_code)
+            or self.prometheus_routes.get(team, self.default_prometheus)
+        )
         source = self.prometheus.get(name)
         if source is None:  # 路由表指向不存在的实例（config 层已拦，双保险）
             name = self.default_prometheus
@@ -96,6 +101,7 @@ def build_sources(config: AppConfig) -> Sources:
         prometheus=prometheus,
         default_prometheus=config.default_prometheus,
         prometheus_routes=dict(config.prometheus_routes),
+        prometheus_app_routes=dict(config.prometheus_app_routes),
         gitlab=gitlab,
     )
 

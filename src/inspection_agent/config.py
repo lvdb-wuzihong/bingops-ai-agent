@@ -230,6 +230,7 @@ class AppConfig:
     prometheus_instances: dict[str, ExternalEndpointConfig] = field(default_factory=dict)
     default_prometheus: str = "default"
     prometheus_routes: dict[str, str] = field(default_factory=dict)
+    prometheus_app_routes: dict[str, str] = field(default_factory=dict)
     llm: LLMConfig = field(default_factory=LLMConfig)
     bot: BotConfig = field(default_factory=BotConfig)
     trend: TrendConfig = field(default_factory=TrendConfig)
@@ -336,6 +337,18 @@ def load_config(path: Path) -> AppConfig:
             )
         prometheus_routes[str(team)] = inst_name
 
+    app_routes_raw = data.get("prometheus_app_routes") or {}
+    if not isinstance(app_routes_raw, dict):
+        raise ConfigError("prometheus_app_routes 必须为映射（app_name/app_code → 监控实例名）")
+    prometheus_app_routes: dict[str, str] = {}
+    for app_key, inst in app_routes_raw.items():
+        inst_name = str(inst)
+        if inst_name not in prometheus_instances:
+            raise ConfigError(
+                f"prometheus_app_routes['{app_key}'] 指向的实例 '{inst_name}' 不存在于 external.prometheus"
+            )
+        prometheus_app_routes[str(app_key)] = inst_name
+
     return AppConfig(
         teams=[t.strip() for t in teams],
         checks={str(k): [str(c) for c in v] for k, v in checks.items() if isinstance(v, list)},
@@ -373,6 +386,7 @@ def load_config(path: Path) -> AppConfig:
         prometheus_instances=prometheus_instances,
         default_prometheus=default_prometheus,
         prometheus_routes=prometheus_routes,
+        prometheus_app_routes=prometheus_app_routes,
         feishu=FeishuOutboundConfig(
             target_type=str(feishu_raw.get("target_type", "chat")),
             report_target_type=str(feishu_raw.get("report_target_type", "") or ""),

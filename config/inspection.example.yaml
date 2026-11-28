@@ -231,6 +231,10 @@ external:                     # 外部系统直连（pipeline 取数路径）
 prometheus_routes:            # team → 监控实例（按平台 CMDB 应用 team 定向取数；未命中走兑底实例）
   对外业务团队: waibu          # key 与 teams 中的团队名一致；证据链接跟随所属实例
 
+prometheus_app_routes:        # 可选：按应用覆盖团队路由（app_name/app_code → 实例名）
+  # juice-job: waibu            # 例：juice-job 属于 povison 团队，但指标在另一台 VM
+
+
 feishu:                       # P2-charter 出站统一走平台 send_feishu_message（编排层零飞书凭据）
   target_type: chat           # bot 回复恒回来源会话（保持 chat）
   report_target_type: chat    # 日报目标类型：chat=会话 ID（群/单聊）；user=按人（FEISHU_REPORT_CHAT_ID 填对方 open_id）

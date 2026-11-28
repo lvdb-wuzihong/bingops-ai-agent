@@ -253,8 +253,14 @@ async def _app_inner(
     resources = overview.get("resources") if isinstance(overview, dict) else None
     app.resources = [r for r in (resources or []) if isinstance(r, dict)]
 
-    # 多监控源定向巡检：按应用 team 路由到所属监控实例（指标与趋势同源）
-    prom = sources.prometheus_for(app.team)
+    # 多监控源定向巡检：按应用覆盖 → team 路由 → 兑底实例（指标与趋势同源）
+    prom = sources.prometheus_for(app.team, app.app_name, app.app_code)
+    logger.debug(
+        "指标路由: app=%s team=%s base_url=%s",
+        app.app_name,
+        app.team,
+        prom.base_url,
+    )
 
     for resource in app.resources:
         if not config.scope.matches(resource):
