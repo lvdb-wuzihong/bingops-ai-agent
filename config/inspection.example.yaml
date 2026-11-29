@@ -50,6 +50,10 @@ checks:                # 资源类别 → 检查项（步骤②矩阵）
   rds: [cpu]            # connections 暂无规则；补齐规则/模板后再加
   redis: [memory]       # connections 暂无规则；补齐规则/模板后再加
 
+# 无 HTTP 指标的应用按 app_name/app_code 跳过 app SLI；不影响资源级检查
+app_sli_skip:
+  # juice-job: [error_rate, request_rate, latency_p99]
+
 thresholds:            # 步骤⑥规则阈值（SKILL 异常判定规则表）
   cpu_high_pct: 80
   cpu_high_duration_min: 30

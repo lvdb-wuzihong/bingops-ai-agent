@@ -382,6 +382,12 @@ async def _app_inner(
                 app.metrics.append(snapshot)
 
     app_checks = config.checks.get("app") or ["error_rate"]
+    skipped = set(
+        config.app_sli_skip.get(app.app_name)
+        or config.app_sli_skip.get(app.app_code)
+        or ()
+    )
+    app_checks = [check for check in app_checks if check not in skipped]
     for check in app_checks:
         template = (config.prom_queries.get("app") or {}).get(check)
         if not template or not app.app_code:

@@ -61,6 +61,12 @@ def test_route_to_unknown_instance_rejected(tmp_path):
         load_config(_write(tmp_path, yaml_text))
 
 
+def test_app_sli_skip_parsed(tmp_path):
+    yaml_text = _MIN_YAML + "\napp_sli_skip:\n  juice-job: [error_rate, latency_p99]\n"
+    cfg = load_config(_write(tmp_path, yaml_text))
+    assert cfg.app_sli_skip == {"juice-job": ("error_rate", "latency_p99")}
+
+
 def test_app_route_to_unknown_instance_rejected(tmp_path):
     yaml_text = _MIN_YAML.replace(
         "external:\n  prometheus:\n    base_url: http://prom-old:9090",

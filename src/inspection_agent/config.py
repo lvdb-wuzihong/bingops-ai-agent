@@ -284,6 +284,7 @@ class AppConfig:
     default_prometheus: str = "default"
     prometheus_routes: dict[str, str] = field(default_factory=dict)
     prometheus_app_routes: dict[str, str] = field(default_factory=dict)
+    app_sli_skip: dict[str, tuple[str, ...]] = field(default_factory=dict)
     llm: LLMConfig = field(default_factory=LLMConfig)
     bot: BotConfig = field(default_factory=BotConfig)
     trend: TrendConfig = field(default_factory=TrendConfig)
@@ -402,6 +403,17 @@ def load_config(path: Path) -> AppConfig:
             )
         prometheus_app_routes[str(app_key)] = inst_name
 
+    app_sli_skip_raw = data.get("app_sli_skip") or {}
+    if not isinstance(app_sli_skip_raw, dict):
+        raise ConfigError("app_sli_skip 必须为映射（app_name/app_code → 检查项列表）")
+    app_sli_skip: dict[str, tuple[str, ...]] = {}
+    for app_key, skip_checks in app_sli_skip_raw.items():
+        if not isinstance(skip_checks, list):
+            raise ConfigError(f"app_sli_skip['{app_key}'] 必须为检查项列表")
+        app_sli_skip[str(app_key)] = tuple(
+            str(check).strip() for check in skip_checks if str(check).strip()
+        )
+
     return AppConfig(
         teams=[t.strip() for t in teams],
         checks={str(k): [str(c) for c in v] for k, v in checks.items() if isinstance(v, list)},
@@ -440,6 +452,7 @@ def load_config(path: Path) -> AppConfig:
         default_prometheus=default_prometheus,
         prometheus_routes=prometheus_routes,
         prometheus_app_routes=prometheus_app_routes,
+        app_sli_skip=app_sli_skip,
         feishu=FeishuOutboundConfig(
             target_type=str(feishu_raw.get("target_type", "chat")),
             report_target_type=str(feishu_raw.get("report_target_type", "") or ""),
