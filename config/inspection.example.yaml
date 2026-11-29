@@ -226,8 +226,8 @@ prom_queries:
       histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{{label}=~"{selector}"}[5m])))
   # rds/redis 依赖云监控/厂商导出器，表达式待联调补齐；缺模板的检查项自动跳过
 
+# 兼容段：多监控源后这里只保留 label_map；查询/证据 base_url 一律在外部实例里配
 prometheus:
-  base_url: https://prom.example.com   # 证据链接拼接（Prom 图 URL）；留空则以 PromQL 表达式为证据
   label_map:           # 应用级检查项（error_rate/request_rate/latency_p99）的 label 名；
     app: service_name # 与 Grafana 的 service_name 对齐；若采集端用 app_code 则改回 app_code
 
