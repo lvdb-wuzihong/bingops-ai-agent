@@ -381,10 +381,13 @@ async def _app_inner(
                     )
                 app.metrics.append(snapshot)
 
-    error_rate_template = (config.prom_queries.get("app") or {}).get("error_rate")
-    if error_rate_template and app.app_code:
-        snapshot = await _query_error_rate(
-            prom, config, app, error_rate_template, window_start, window_end
+    app_checks = config.checks.get("app") or ["error_rate"]
+    for check in app_checks:
+        template = (config.prom_queries.get("app") or {}).get(check)
+        if not template or not app.app_code:
+            continue
+        snapshot = await _query_app_metric(
+            prom, config, app, check, template, window_start, window_end
         )
         if config.trend.enabled:
             snapshot.daily = await _query_daily(
@@ -444,10 +447,11 @@ async def _query_metric(
     )
 
 
-async def _query_error_rate(
+async def _query_app_metric(
     prom: PrometheusSource,
     config: AppConfig,
     app: AppData,
+    check: str,
     template: str,
     window_start: datetime,
     window_end: datetime,
@@ -458,7 +462,7 @@ async def _query_error_rate(
     )
     return await _run_metric_query(
         prom, app, resource_id=app.app_id, resource_name=app.app_name,
-        category="app", metric="error_rate", expr=expr, ws=window_start, we=window_end, config=config,
+        category="app", metric=check, expr=expr, ws=window_start, we=window_end, config=config,
     )
 
 

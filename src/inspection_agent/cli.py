@@ -36,6 +36,21 @@ def main(argv: list[str] | None = None) -> int:
         help="配置文件路径（样例见 config/inspection.example.yaml）",
     )
     bot_parser.add_argument("--verbose", action="store_true", help="调试日志")
+    digest_parser = sub.add_parser(
+        "digest", help="聚合每日 anomalies.json 生成周报/月报 HTML（不重新取数）"
+    )
+    digest_parser.add_argument(
+        "--config", default="config/inspection.yaml",
+        help="配置文件路径（样例见 config/inspection.example.yaml）",
+    )
+    digest_parser.add_argument(
+        "--period", choices=("week", "month"), default="week",
+        help="week=近 7 天，month=近 30 天（默认 week）",
+    )
+    digest_parser.add_argument(
+        "--end-date", help="截止日期 YYYY-MM-DD，默认前一天（按配置时区）"
+    )
+    digest_parser.add_argument("--verbose", action="store_true", help="调试日志")
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -66,6 +81,21 @@ def main(argv: list[str] | None = None) -> int:
         from .bot.app import serve_bot  # 延迟导入便于 --help 快速响应
 
         return serve_bot(config_path)
+    if args.command == "digest":
+        config_path = Path(args.config)
+        if not config_path.exists():
+            print(f"错误：配置文件不存在 {config_path}", file=sys.stderr)
+            return 2
+        end_date: date | None = None
+        if args.end_date:
+            try:
+                end_date = date.fromisoformat(args.end_date)
+            except ValueError:
+                print("错误：--end-date 需为 YYYY-MM-DD", file=sys.stderr)
+                return 2
+        from .runner import run_digest
+
+        return run_digest(config_path, period=args.period, end_date=end_date)
     return 2
 
 

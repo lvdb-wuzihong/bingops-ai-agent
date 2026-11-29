@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from inspection_agent.config import OssConfig
-from inspection_agent.oss import OSSError, read_report, upload_report
+from inspection_agent.oss import OSSError, read_report, upload_digest, upload_report
 
 CFG = OssConfig(enabled=True)
 
@@ -49,6 +49,50 @@ def test_missing_env_message_hides_configured_names_and_values(monkeypatch, tmp_
     assert "LEAKY_AK_NAME" not in message
     assert "REAL_SECRET_SK_VALUE" not in message
     assert "SECRET_AK_VALUE" not in message
+
+
+def test_upload_report_uploads_anomalies_json(monkeypatch, tmp_path, oss_env):
+    uploaded: list[str] = []
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket_name) -> None:
+            pass
+
+        def put_object_from_file(self, key, path) -> None:
+            uploaded.append(key)
+
+        def sign_url(self, method, key, expires) -> str:
+            return f"http://fake-oss/{key}?sig=1"
+
+    monkeypatch.setattr("oss2.Bucket", FakeBucket)
+    html_path = tmp_path / "report.html"
+    html_path.write_text("<html/>", encoding="utf-8")
+    anomalies_path = tmp_path / "anomalies.json"
+    anomalies_path.write_text("{}", encoding="utf-8")
+    upload_report(CFG, html_path, "2026-09-05", anomalies_path=anomalies_path)
+    assert "inspection-report/2026-09-05/report.html" in uploaded
+    assert "inspection-report/2026-09-05/anomalies.json" in uploaded
+
+
+def test_upload_digest_uses_digest_key(monkeypatch, tmp_path, oss_env):
+    seen: dict[str, str] = {}
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket_name) -> None:
+            pass
+
+        def put_object_from_file(self, key, path) -> None:
+            seen["key"] = key
+
+        def sign_url(self, method, key, expires) -> str:
+            return f"http://fake-oss/{key}?sig=1"
+
+    monkeypatch.setattr("oss2.Bucket", FakeBucket)
+    html_path = tmp_path / "week.html"
+    html_path.write_text("<html/>", encoding="utf-8")
+    url = upload_digest(CFG, html_path, "week", "2026-11-28")
+    assert seen["key"] == "inspection-report/digests/week-2026-11-28.html"
+    assert "digests/week-2026-11-28.html" in url
 
 
 def test_upload_success_returns_signed_url(monkeypatch, tmp_path, oss_env):

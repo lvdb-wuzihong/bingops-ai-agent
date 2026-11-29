@@ -118,6 +118,8 @@ _METRIC_LABELS = {
     "memory_used_percent": "内存使用率",
     "restarts": "Pod 重启次数",
     "error_rate": "5xx 错误率",
+    "request_rate": "请求速率",
+    "latency_p99": "P99 时延",
     "job_failed": "变更执行失败",
 }
 _URL_RE = re.compile(r"https?://[^\s<>]+")
@@ -172,11 +174,24 @@ def _metric_label(metric: str) -> str:
 def _metric_unit(metric: str) -> str:
     if metric in _PERCENT_METRICS or metric.endswith("_percent"):
         return "%"
+    if metric == "latency_p99":
+        return "s"
+    if metric == "request_rate":
+        return " req/s"
     return ""
 
 
 def _value_unit(value: Any, unit: str) -> str:
     return "-" if value is None else f"{_fmt(value)}{unit}"
+
+
+def _display_metric(metric: str, value: Any) -> str:
+    """值展示：error_rate 内部是 0-1 比例，展示时转百分比；其余按单位。"""
+    if value is None:
+        return "-"
+    if metric == "error_rate":
+        return f"{float(value) * 100:.2f}%"
+    return _value_unit(value, _metric_unit(metric))
 
 
 def _resource_status(item: dict) -> str:
@@ -196,14 +211,18 @@ def _resource_row(item: dict) -> str:
     category = _esc(item.get("category") or "")
     namespace = _esc(item.get("namespace") or "")
     cluster = _esc(item.get("cluster") or "")
-    scope_text = " / ".join(part for part in (namespace, cluster) if part)
-    scope_html = f"{category} · {scope_text}" if scope_text else f"{category} · namespace/cluster 未配置"
+    if category == "app":
+        scope_html = "app"
+    else:
+        scope_text = " / ".join(part for part in (namespace, cluster) if part)
+        scope_html = (
+            f"{category} · {scope_text}" if scope_text else f"{category} · namespace/cluster 未配置"
+        )
     metric_raw = str(item.get("metric") or "")
     metric = _esc(_metric_label(metric_raw))
-    unit = _metric_unit(metric_raw)
-    avg = _value_unit(item.get("avg"), unit)
-    peak = _value_unit(item.get("max"), unit)
-    p95 = _value_unit(item.get("p95"), unit)
+    avg = _display_metric(metric_raw, item.get("avg"))
+    peak = _display_metric(metric_raw, item.get("max"))
+    p95 = _display_metric(metric_raw, item.get("p95"))
     return (
         f"<tr><td>{app_name}</td><td>{resource}<div class='muted'>{scope_html}</div></td>"
         f"<td>{metric}</td><td class='num'>{avg}</td><td class='num'>{peak}</td>"
@@ -288,9 +307,9 @@ def _finding_item(anomaly: dict) -> str:
         f"<span class='badge {tone}'>{_esc(severity)}</span> "
         f"{_esc(anomaly.get('app_name'))} / {_esc(anomaly.get('resource_name'))} · "
         f"{_esc(_metric_label(metric_raw))} 观测 "
-        f"{_value_unit(anomaly.get('observed'), _metric_unit(metric_raw))}"
+        f"{_display_metric(metric_raw, anomaly.get('observed'))}"
     )
-    details = [f"阈值 {_value_unit(anomaly.get('threshold'), _metric_unit(metric_raw))}"]
+    details = [f"阈值 {_display_metric(metric_raw, anomaly.get('threshold'))}"]
     if anomaly.get("duration_minutes") is not None:
         details.append(f"持续 {_fmt(anomaly.get('duration_minutes'))} 分钟")
     if anomaly.get("summary"):
@@ -317,9 +336,8 @@ def _anomaly_row(anomaly: dict) -> str:
         if metric_raw and _metric_label(metric_raw) != metric_raw
         else ""
     )
-    unit = _metric_unit(metric_raw)
-    observed = _value_unit(anomaly.get("observed"), unit)
-    threshold = _value_unit(anomaly.get("threshold"), unit)
+    observed = _display_metric(metric_raw, anomaly.get("observed"))
+    threshold = _display_metric(metric_raw, anomaly.get("threshold"))
     if anomaly.get("duration_minutes") is not None:
         duration = _fmt(anomaly.get("duration_minutes")) + " 分钟"
     else:
@@ -343,9 +361,8 @@ def _trend_row(risk: dict) -> str:
     resource = _esc(risk.get("resource_name"))
     metric_raw = str(risk.get("metric") or "")
     metric = _esc(_metric_label(metric_raw))
-    unit = _metric_unit(metric_raw)
-    observed = _value_unit(risk.get("observed"), unit)
-    base = _value_unit(risk.get("base_value"), unit)
+    observed = _display_metric(metric_raw, risk.get("observed"))
+    base = _display_metric(metric_raw, risk.get("base_value"))
     direction = str(risk.get("direction") or "up")
     arrow = "&#9650;" if direction == "up" else "&#9660;"
     tone = "up" if direction == "up" else "down"

@@ -18,7 +18,7 @@ from ..config import AppConfig, Thresholds, TrendConfig
 from ..sources import Sources
 from ..sources.prometheus import duration_above_minutes_with_step
 from .collect import AppData, MetricSnapshot, ReportData
-from .trend import trend_change
+from .trend import same_weekday_change, trend_change
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,10 @@ def evaluate_app(app: AppData, ctx: RulesContext) -> tuple[list[dict], list[dict
     anomalies: list[dict] = []
     risks: list[dict] = []
     thresholds = ctx.thresholds
+    request_rate = next(
+        (metric for metric in app.metrics if metric.metric == "request_rate" and metric.stats),
+        None,
+    )
 
     for snapshot in app.metrics:
         if snapshot.stats is None:
@@ -72,6 +76,12 @@ def evaluate_app(app: AppData, ctx: RulesContext) -> tuple[list[dict], list[dict
             if change is not None:
                 trend_evidence = _prom_evidence(ctx, snapshot, snapshot.expr, days=ctx.trend.days + 1)
                 risks.append(_trend_risk(app, snapshot, trend_evidence, change, ctx.trend))
+            wow = same_weekday_change(
+                snapshot.daily, ctx.trend.change_pct_threshold, ctx.trend.min_delta
+            )
+            if wow is not None:
+                trend_evidence = _prom_evidence(ctx, snapshot, snapshot.expr, days=ctx.trend.days + 1)
+                risks.append(_trend_risk(app, snapshot, trend_evidence, wow, ctx.trend))
         if metric == "cpu":
             _pct_sustained(
                 anomalies, risks, app, snapshot, evidence,
@@ -87,7 +97,11 @@ def evaluate_app(app: AppData, ctx: RulesContext) -> tuple[list[dict], list[dict
         elif metric == "restarts":
             _restarts(anomalies, app, snapshot, evidence, thresholds)
         elif metric == "error_rate":
-            _error_rate(anomalies, app, snapshot, evidence, thresholds)
+            _error_rate(anomalies, app, snapshot, evidence, thresholds, request_rate)
+        elif metric == "latency_p99":
+            _latency_p99(anomalies, app, snapshot, evidence, thresholds)
+        elif metric == "request_rate":
+            pass  # 请求速率是 5xx 门槛与趋势上下文，不单独判异常
         else:
             logger.debug("未绑定规则的检查项 %s，跳过", metric)
 
@@ -211,10 +225,17 @@ def _restarts(
 
 def _error_rate(
     anomalies: list[dict], app: AppData, snapshot: MetricSnapshot, evidence: str,
-    thresholds: Thresholds,
+    thresholds: Thresholds, request_rate: MetricSnapshot | None = None,
 ) -> None:
-    """服务错误率：窗口内最大比例 ≥ 阈值 → critical（按应用配置，未配置自动跳过）。"""
+    """服务错误率：窗口内最大比例 ≥ 阈值 → critical；低流量不判。"""
     assert snapshot.stats is not None
+    if (
+        request_rate is not None
+        and request_rate.stats is not None
+        and thresholds.min_request_rate > 0
+        and request_rate.stats.max < thresholds.min_request_rate
+    ):
+        return
     if snapshot.stats.max >= thresholds.error_rate_5xx:
         anomalies.append(
             _anomaly(
@@ -224,6 +245,31 @@ def _error_rate(
                 threshold=thresholds.error_rate_5xx, duration_minutes=None, evidence=evidence,
             )
         )
+
+
+def _latency_p99(
+    anomalies: list[dict], app: AppData, snapshot: MetricSnapshot, evidence: str,
+    thresholds: Thresholds,
+) -> None:
+    """P99 时延（秒）：≥ crit → critical；≥ warn → warning。"""
+    assert snapshot.stats is not None
+    observed = snapshot.stats.max
+    if observed >= thresholds.latency_p99_crit_sec:
+        severity = "critical"
+        threshold = thresholds.latency_p99_crit_sec
+    elif observed >= thresholds.latency_p99_warn_sec:
+        severity = "warning"
+        threshold = thresholds.latency_p99_warn_sec
+    else:
+        return
+    anomalies.append(
+        _anomaly(
+            rule="latency_p99", severity=severity, app=app,
+            resource_id=snapshot.resource_id, resource_name=snapshot.resource_name,
+            metric=snapshot.metric, observed=observed, threshold=threshold,
+            duration_minutes=None, evidence=evidence,
+        )
+    )
 
 
 def _anomaly(
@@ -279,19 +325,29 @@ def _trend_risk(
     change: dict[str, float | str],
     trend_cfg: TrendConfig,
 ) -> dict[str, Any]:
-    """趋势类风险提示（P1.5）：落入报告"三、风险提示（趋势类）"。"""
+    """趋势类风险提示（P1.5）：落报告“风险提示（趋势类）”。"""
     direction = str(change["direction"])
     change_pct = float(change["change_pct"])  # type: ignore[arg-type]
+    comparison = str(change.get("comparison") or "rolling_7d")
     days = trend_cfg.days
-    text = (
-        f"近 {days} 日均值 {float(change['base_value']):.1f} → 昨日 {float(change['current_value']):.1f}，"
-        f"{'上升' if direction == 'up' else '回落'} {abs(change_pct):.1f}%"
-    )
-    risk = _risk(app, snapshot, evidence, observed=float(change["current_value"]), trend=text)  # type: ignore[arg-type]
+    base_value = float(change["base_value"])
+    current_value = float(change["current_value"])
+    if comparison == "same_weekday":
+        text = (
+            f"上周同日 {base_value:.1f} → 昨日 {current_value:.1f}，"
+            f"{'上升' if direction == 'up' else '回落'} {abs(change_pct):.1f}%"
+        )
+    else:
+        text = (
+            f"近 {days} 日均值 {base_value:.1f} → 昨日 {current_value:.1f}，"
+            f"{'上升' if direction == 'up' else '回落'} {abs(change_pct):.1f}%"
+        )
+    risk = _risk(app, snapshot, evidence, observed=current_value, trend=text)
     risk.update(
         {
             "type": "trend",
-            "base_value": _num(change["base_value"]),
+            "comparison": comparison,
+            "base_value": _num(base_value),
             "change_pct": _num(change_pct),
             "direction": direction,
             "window_days": days,

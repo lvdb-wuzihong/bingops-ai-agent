@@ -167,6 +167,12 @@ data:
 
     # 每日 10:05
     5 10 * * * cd /app && timeout 900 python -m inspection_agent report --config /app/config/team-b.yaml
+
+    # 周报：每周一 10:10（近 7 天 vs 前 7 天，读 out/<日期>/anomalies.json）
+    10 10 * * 1 cd /app && timeout 300 python -m inspection_agent digest --config /app/config/team-a.yaml --period week
+
+    # 月报：每月 1 日 10:20（近 30 天 vs 前 30 天）
+    20 10 1 * * cd /app && timeout 300 python -m inspection_agent digest --config /app/config/team-a.yaml --period month
 ```
 
 说明：
@@ -174,6 +180,11 @@ data:
 - `CRON_TZ=Asia/Shanghai` 与镜像 `TZ` 一致；supercronic 以该时区解释 crontab。
 - `timeout 900` 是必要的安全阀：supercronic 会等待上一个任务结束再调度同一个任务；
   没有超时，某次 report 卡死会把后续任务一直堵住。`900s` 大于 report 全局 deadline（默认 300s）。
+- 周报/月报不是重新取数：`digest` 优先读同一 `output.out_dir` 下的每日 `anomalies.json`，
+  本地不存在时自动读 OSS `object_prefix/<日期>/anomalies.json`；因此**没有 out PVC 的单副本部署也可以**，
+  前提是 `oss.enabled: true` 且日报每次都成功上传 `anomalies.json`。
+- 周报/月报 HTML 生成后会上传 OSS `object_prefix/digests/`，命令输出会打印签名 URL；本地文件只是临时产物。
+- 保留周期：周报建议至少 14 天、月报至少 60 天的 OSS 日报对象；OSS 生命周期策略不要早于这个窗口删除。
 - 需要补跑某天时，不要改日常 crontab；用第 6.4 节的一次性 Job 传 `--date`。
 - `-inotify` 已启用：ConfigMap 更新 crontab 后 supercronic 会自动 reload。
   **不要用 `subPath` 挂载 crontab**，`subPath` 的文件不会同步更新。

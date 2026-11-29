@@ -119,7 +119,10 @@ def build_report_graph(
         if not dry_run and config.oss.enabled:
             try:
                 oss_url = upload_report(
-                    config.oss, state["artifacts"]["html"], state["data"].report_date
+                    config.oss,
+                    state["artifacts"]["html"],
+                    state["data"].report_date,
+                    anomalies_path=state["artifacts"]["anomalies"],
                 )
             except OSSError as exc:
                 logger.warning("完整报告上传 OSS 失败（消息将标注）: %s", exc)

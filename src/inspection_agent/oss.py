@@ -50,11 +50,17 @@ def _resolve_credentials(config: OssConfig) -> tuple[str, str, str, str]:
     return endpoint, bucket_name, access_key_id, access_key_secret
 
 
-def upload_report(config: OssConfig, html_path: Path, report_date: date | str) -> str:
-    """上传 HTML 并返回签名 URL（GET，有效期 url_expires_sec）；失败抛 OSSError。
+def upload_report(
+    config: OssConfig,
+    html_path: Path,
+    report_date: date | str,
+    anomalies_path: Path | None = None,
+) -> str:
+    """上传 HTML（及可选 anomalies.json）并返回签名 URL；失败抛 OSSError。
 
     上传走 endpoint_env（内网），签名 URL 走 public_endpoint_env（公网）；
     公网 endpoint 未设置时回退内网，保持旧行为。签名在本地计算，不需要公网可达。
+    anomalies.json 是 digest 的跨天输入，没有本地 PVC 时也必须上 OSS。
     """
     import os
 
@@ -67,12 +73,40 @@ def upload_report(config: OssConfig, html_path: Path, report_date: date | str) -
         auth = oss2.Auth(access_key_id, access_key_secret)
         bucket = oss2.Bucket(auth, endpoint, bucket_name)
         bucket.put_object_from_file(key, str(html_path))
+        if anomalies_path is not None:
+            bucket.put_object_from_file(
+                f"{config.object_prefix}{day}/anomalies.json", str(anomalies_path)
+            )
         sign_endpoint = os.environ.get(config.public_endpoint_env) or endpoint
         sign_bucket = oss2.Bucket(auth, sign_endpoint, bucket_name)
         url = sign_bucket.sign_url("GET", key, config.url_expires_sec)
     except Exception as exc:
         raise OSSError(f"OSS 上传失败（key={key}）: {exc}") from exc
     logger.info("完整报告已上传 OSS: %s（签名 endpoint=%s）", key, sign_endpoint)
+    return url
+
+
+def upload_digest(
+    config: OssConfig, html_path: Path, period: str, end_date: date | str
+) -> str:
+    """上传周报/月报 HTML，返回签名 URL；无 PVC 部署靠该链接查看。"""
+    import os
+
+    import oss2
+
+    endpoint, bucket_name, access_key_id, access_key_secret = _resolve_credentials(config)
+    day = end_date.isoformat() if isinstance(end_date, date) else str(end_date)
+    key = f"{config.object_prefix}digests/{period}-{day}.html"
+    try:
+        auth = oss2.Auth(access_key_id, access_key_secret)
+        bucket = oss2.Bucket(auth, endpoint, bucket_name)
+        bucket.put_object_from_file(key, str(html_path))
+        sign_endpoint = os.environ.get(config.public_endpoint_env) or endpoint
+        sign_bucket = oss2.Bucket(auth, sign_endpoint, bucket_name)
+        url = sign_bucket.sign_url("GET", key, config.url_expires_sec)
+    except Exception as exc:
+        raise OSSError(f"OSS digest 上传失败（key={key}）: {exc}") from exc
+    logger.info("周报/月报已上传 OSS: %s（签名 endpoint=%s）", key, sign_endpoint)
     return url
 
 

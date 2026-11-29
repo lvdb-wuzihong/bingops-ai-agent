@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from inspection_agent.pipeline.trend import DailyStat, daily_stats, trend_change
+from inspection_agent.pipeline.trend import (
+    DailyStat,
+    daily_stats,
+    same_weekday_change,
+    trend_change,
+)
 from inspection_agent.sources.prometheus import MetricSeries
 
 TZ = timezone.utc
@@ -85,3 +90,25 @@ def test_trend_change_empty_baseline_days_ignored():
 def test_trend_change_insufficient_days_returns_none():
     daily = [DailyStat(date="2026-09-02", avg=96.0, max=96.0, p95=96.0)]
     assert trend_change(daily, 20, 5) is None
+
+
+def _eight_days(last: float, base: float) -> list[DailyStat]:
+    daily = [DailyStat(date=f"2026-08-{d:02d}", avg=base, max=base, p95=base) for d in range(26, 33)]
+    daily.append(DailyStat(date="2026-09-02", avg=last, max=last, p95=last))
+    return daily
+
+
+def test_same_weekday_change_hits():
+    change = same_weekday_change(_eight_days(60.0, 100.0), 20, 5)
+    assert change is not None
+    assert change["comparison"] == "same_weekday"
+    assert change["base_value"] == 100.0 and change["direction"] == "down"
+
+
+def test_same_weekday_change_requires_eight_days():
+    assert same_weekday_change(_eight_days(60.0, 100.0)[:-1], 20, 5) is None
+
+
+def test_rolling_change_marks_comparison():
+    change = trend_change(_eight_days(96.0, 60.0), 20, 5)
+    assert change is not None and change["comparison"] == "rolling_7d"

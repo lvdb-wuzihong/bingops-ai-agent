@@ -79,4 +79,28 @@ def trend_change(
         "base_value": base,
         "change_pct": change_pct,
         "direction": "up" if delta > 0 else "down",
+        "comparison": "rolling_7d",
+    }
+
+
+def same_weekday_change(
+    daily: list[DailyStat], threshold_pct: float, min_delta: float
+) -> dict[str, float | str] | None:
+    """周同比：昨日 vs 上周同一天（daily 需覆盖 8 天）。"""
+    if len(daily) < 8:
+        return None
+    current = daily[-1]
+    base = daily[-8]
+    if current.avg is None or base.avg is None or base.avg == 0:
+        return None
+    delta = current.avg - base.avg
+    change_pct = delta / base.avg * 100.0
+    if abs(change_pct) < threshold_pct or abs(delta) < min_delta:
+        return None
+    return {
+        "current_value": current.avg,
+        "base_value": base.avg,
+        "change_pct": change_pct,
+        "direction": "up" if delta > 0 else "down",
+        "comparison": "same_weekday",
     }

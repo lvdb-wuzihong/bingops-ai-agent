@@ -116,6 +116,37 @@ def test_cpu_duration_boundary_exactly_30min_hits():
     assert len(anomalies) == 1 and anomalies[0]["duration_minutes"] == 30.0
 
 
+def test_error_rate_low_traffic_skipped():
+    app = make_app(
+        metrics=[
+            make_snapshot("error_rate", [0.05] * 288),
+            make_snapshot("request_rate", [0.1] * 288),
+        ]
+    )
+    anomalies, _ = evaluate_app(app, CTX)
+    assert not any(a["rule"] == "error_rate" for a in anomalies)
+
+
+def test_error_rate_high_traffic_hits():
+    app = make_app(
+        metrics=[
+            make_snapshot("error_rate", [0.02] * 288),
+            make_snapshot("request_rate", [10.0] * 288),
+        ]
+    )
+    anomalies, _ = evaluate_app(app, CTX)
+    assert any(a["rule"] == "error_rate" for a in anomalies)
+
+
+def test_latency_p99_warning_and_critical():
+    app = make_app(metrics=[make_snapshot("latency_p99", [0.8] * 288)])
+    anomalies, _ = evaluate_app(app, CTX)
+    assert len(anomalies) == 1 and anomalies[0]["severity"] == "warning"
+    app = make_app(metrics=[make_snapshot("latency_p99", [1.2] * 288)])
+    anomalies, _ = evaluate_app(app, CTX)
+    assert len(anomalies) == 1 and anomalies[0]["severity"] == "critical"
+
+
 def test_cpu_below_threshold_no_output():
     app = make_app(metrics=[make_snapshot("cpu", [79.0] * 288)])
     anomalies, risks = evaluate_app(app, CTX)

@@ -59,6 +59,9 @@ class Thresholds:
     mem_high_pct: float = 90.0
     mem_high_duration_min: float = 30.0
     error_rate_5xx: float = 0.01
+    min_request_rate: float = 0.2
+    latency_p99_warn_sec: float = 0.5
+    latency_p99_crit_sec: float = 1.0
     pod_restart_min_count: int = 3
 
 
