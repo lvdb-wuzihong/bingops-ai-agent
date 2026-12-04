@@ -58,10 +58,10 @@ def test_upload_report_uploads_anomalies_json(monkeypatch, tmp_path, oss_env):
         def __init__(self, auth, endpoint, bucket_name) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             uploaded.append(key)
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             return f"http://fake-oss/{key}?sig=1"
 
     monkeypatch.setattr("oss2.Bucket", FakeBucket)
@@ -74,6 +74,29 @@ def test_upload_report_uploads_anomalies_json(monkeypatch, tmp_path, oss_env):
     assert "inspection-report/2026-09-05/anomalies.json" in uploaded
 
 
+def test_upload_html_sets_inline_preview_metadata(monkeypatch, tmp_path, oss_env):
+    seen: dict = {}
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket_name) -> None:
+            pass
+
+        def put_object_from_file(self, key, path, **kwargs) -> None:
+            seen["put"] = kwargs
+
+        def sign_url(self, method, key, expires, **kwargs) -> str:
+            seen["sign"] = kwargs
+            return f"http://fake-oss/{key}?sig=1"
+
+    monkeypatch.setattr("oss2.Bucket", FakeBucket)
+    html_path = tmp_path / "report.html"
+    html_path.write_text("<html/>", encoding="utf-8")
+    upload_report(CFG, html_path, "2026-09-05")
+    assert seen["put"]["headers"]["Content-Disposition"] == "inline"
+    assert seen["put"]["headers"]["Content-Type"].startswith("text/html")
+    assert seen["sign"]["params"]["response-content-disposition"] == "inline"
+
+
 def test_upload_digest_uses_digest_key(monkeypatch, tmp_path, oss_env):
     seen: dict[str, str] = {}
 
@@ -81,10 +104,10 @@ def test_upload_digest_uses_digest_key(monkeypatch, tmp_path, oss_env):
         def __init__(self, auth, endpoint, bucket_name) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             seen["key"] = key
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             return f"http://fake-oss/{key}?sig=1"
 
     monkeypatch.setattr("oss2.Bucket", FakeBucket)
@@ -102,11 +125,11 @@ def test_upload_success_returns_signed_url(monkeypatch, tmp_path, oss_env):
         def __init__(self, auth, endpoint, bucket_name) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             uploaded["key"] = key
             uploaded["path"] = path
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             uploaded["method"] = method
             uploaded["expires"] = expires
             return f"http://fake-oss/{key}?sig=1"
@@ -130,10 +153,10 @@ def test_upload_signs_with_public_endpoint(monkeypatch, tmp_path, oss_env):
         def __init__(self, auth, endpoint, bucket_name) -> None:
             self.endpoint = endpoint
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             seen["upload"] = self.endpoint
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             seen["sign"] = self.endpoint
             return f"{self.endpoint}/{key}?sig=1"
 
@@ -155,10 +178,10 @@ def test_upload_public_endpoint_falls_back_to_upload_endpoint(monkeypatch, tmp_p
         def __init__(self, auth, endpoint, bucket_name) -> None:
             self.endpoint = endpoint
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             pass
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             seen["sign"] = self.endpoint
             return f"{self.endpoint}/{key}?sig=1"
 
@@ -175,7 +198,7 @@ def test_upload_failure_raises_oserror(monkeypatch, tmp_path, oss_env):
         def __init__(self, *args) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             raise ConnectionError("refused")
 
     monkeypatch.setattr("oss2.Bucket", BrokenBucket)

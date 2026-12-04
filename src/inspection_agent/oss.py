@@ -16,6 +16,16 @@ from .config import OssConfig
 
 logger = logging.getLogger(__name__)
 
+_HTML_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Disposition": "inline",
+}
+_JSON_HEADERS = {"Content-Type": "application/json; charset=utf-8"}
+_INLINE_SIGN_PARAMS = {
+    "response-content-type": "text/html; charset=utf-8",
+    "response-content-disposition": "inline",
+}
+
 
 class OSSError(RuntimeError):
     """OSS 配置缺失或上传/读取失败。"""
@@ -72,14 +82,18 @@ def upload_report(
     try:
         auth = oss2.Auth(access_key_id, access_key_secret)
         bucket = oss2.Bucket(auth, endpoint, bucket_name)
-        bucket.put_object_from_file(key, str(html_path))
+        bucket.put_object_from_file(key, str(html_path), headers=_HTML_HEADERS)
         if anomalies_path is not None:
             bucket.put_object_from_file(
-                f"{config.object_prefix}{day}/anomalies.json", str(anomalies_path)
+                f"{config.object_prefix}{day}/anomalies.json",
+                str(anomalies_path),
+                headers=_JSON_HEADERS,
             )
         sign_endpoint = os.environ.get(config.public_endpoint_env) or endpoint
         sign_bucket = oss2.Bucket(auth, sign_endpoint, bucket_name)
-        url = sign_bucket.sign_url("GET", key, config.url_expires_sec)
+        url = sign_bucket.sign_url(
+            "GET", key, config.url_expires_sec, params=_INLINE_SIGN_PARAMS
+        )
     except Exception as exc:
         raise OSSError(f"OSS 上传失败（key={key}）: {exc}") from exc
     logger.info("完整报告已上传 OSS: %s（签名 endpoint=%s）", key, sign_endpoint)
@@ -100,10 +114,12 @@ def upload_digest(
     try:
         auth = oss2.Auth(access_key_id, access_key_secret)
         bucket = oss2.Bucket(auth, endpoint, bucket_name)
-        bucket.put_object_from_file(key, str(html_path))
+        bucket.put_object_from_file(key, str(html_path), headers=_HTML_HEADERS)
         sign_endpoint = os.environ.get(config.public_endpoint_env) or endpoint
         sign_bucket = oss2.Bucket(auth, sign_endpoint, bucket_name)
-        url = sign_bucket.sign_url("GET", key, config.url_expires_sec)
+        url = sign_bucket.sign_url(
+            "GET", key, config.url_expires_sec, params=_INLINE_SIGN_PARAMS
+        )
     except Exception as exc:
         raise OSSError(f"OSS digest 上传失败（key={key}）: {exc}") from exc
     logger.info("周报/月报已上传 OSS: %s（签名 endpoint=%s）", key, sign_endpoint)
