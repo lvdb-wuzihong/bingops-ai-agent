@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from inspection_agent.config import ScopeConfig
 from inspection_agent.pipeline.collect import (
+    AppData,
+    _attribute_changes,
     _build_cluster,
     _build_namespace,
     _build_selector,
+    _extract_target_ids,
+    _match_by_target_resources,
     _render_template,
 )
 
@@ -108,3 +112,54 @@ def test_namespace_from_resource_fields():
 
 def test_namespace_defaults_to_match_all():
     assert _build_namespace({"fields": {}}) == ".*"
+
+
+def test_extract_target_ids_accepts_platform_object_shape():
+    """平台 job.target_resources 为 [{resource_id,name,ip,...}]，不能直接当 ID 集合用。"""
+    raw = [
+        {"resource_id": 101, "name": "ecs-1", "ip": "10.0.0.3", "model_code": "aliyun_ecs"},
+        {"id": "202", "name": "rds-1"},
+    ]
+    assert _extract_target_ids(raw) == [101, "202"]
+    assert _extract_target_ids([101]) == [101]
+    assert _extract_target_ids(None) == []
+
+
+def test_match_by_target_resources_with_object_targets():
+    apps = [
+        AppData(
+            app_id=1,
+            app_name="订单服务",
+            app_code="order",
+            team="t1",
+            resources=[{"id": 101, "name": "ecs-1"}],
+        )
+    ]
+    targets = [{"resource_id": 101, "name": "ecs-1", "ip": "10.0.0.3"}]
+    assert _match_by_target_resources(targets, apps) is apps[0]
+    assert _match_by_target_resources([{"resource_id": 999}], apps) is None
+    assert _match_by_target_resources([], apps) is None
+
+
+def test_attribute_changes_handles_platform_target_objects():
+    apps = [
+        AppData(
+            app_id=1,
+            app_name="订单服务",
+            app_code="order",
+            team="t1",
+            resources=[{"id": 101, "name": "ecs-1"}],
+        )
+    ]
+    job = {
+        "id": 11,
+        "code_ref": "v1.2.3",
+        "status": "success",
+        "ticket_id": None,
+        "target_resources": [{"resource_id": 101, "name": "ecs-1"}],
+        "created_at": "2026-01-01T01:00:00Z",
+    }
+    ungrouped = _attribute_changes([job], [], apps)
+    assert ungrouped == []
+    assert len(apps[0].changes) == 1
+    assert apps[0].changes[0]["target_ids"] == [101]

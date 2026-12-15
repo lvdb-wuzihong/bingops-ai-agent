@@ -677,10 +677,43 @@ def _attribute_changes(
     return ungrouped
 
 
-def _match_by_target_resources(target_ids: list[Any], apps: list[AppData]) -> AppData | None:
+def _target_id(item: Any) -> Any | None:
+    """从目标资源项提取资源 ID：兼容平台 [{resource_id,name,...}] 与裸 ID 两种形态。"""
+    if isinstance(item, dict):
+        for key in ("resource_id", "id", "target_resource_id"):
+            value = item.get(key)
+            if value is not None and not isinstance(value, (dict, list, set)):
+                return value
+        return None
+    if item is None or isinstance(item, (dict, list, set)):
+        return None
+    return item
+
+
+def _extract_target_ids(raw: Any) -> list[Any]:
+    """归一化目标资源 ID 列表（job.target_resources 为对象数组，ticket 侧为 int 数组）。"""
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, (list, tuple, set)) else [raw]
+    ids: list[Any] = []
+    for item in items:
+        value = _target_id(item)
+        if value is not None:
+            ids.append(value)
+    return ids
+
+
+def _match_by_target_resources(target_ids: Any, apps: list[AppData]) -> AppData | None:
+    wanted = {str(t) for t in _extract_target_ids(target_ids)}
+    if not wanted:
+        return None
     for candidate in apps:
-        resource_ids = {r.get("id") for r in candidate.resources if isinstance(r, dict)}
-        if resource_ids and any(t in resource_ids for t in target_ids):
+        resource_ids = {
+            str(value)
+            for r in candidate.resources
+            if isinstance(r, dict) and (value := _target_id(r.get("id"))) is not None
+        }
+        if resource_ids and not wanted.isdisjoint(resource_ids):
             return candidate
     return None
 
@@ -699,8 +732,10 @@ def _change_entry(job: dict | None, ticket: dict | None) -> dict[str, Any]:
         "finished_at": _iso(job.get("finished_at")),
         "created_at": _iso(job.get("created_at") or ticket.get("created_at")),
         "env": "",  # 待平台字段（联调校准）
-        # P2 线索用：目标资源 ID（变更↔异常资源对齐）；工单侧为 target_resource_ids
-        "target_ids": list(job.get("target_resources") or ticket.get("target_resource_ids") or []),
+        # P2 线索用：目标资源 ID（变更↔异常资源对齐）；job 侧为对象数组，工单侧为 target_resource_ids
+        "target_ids": _extract_target_ids(
+            job.get("target_resources") or ticket.get("target_resource_ids") or []
+        ),
     }
 
 
