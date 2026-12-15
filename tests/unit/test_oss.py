@@ -95,6 +95,8 @@ def test_upload_html_sets_inline_preview_metadata(monkeypatch, tmp_path, oss_env
     assert seen["put"]["headers"]["Content-Disposition"] == "inline"
     assert seen["put"]["headers"]["Content-Type"].startswith("text/html")
     assert seen["sign"]["params"]["response-content-disposition"] == "inline"
+    # OSS GET 签名禁止 response-content-type（0017-00000902）
+    assert "response-content-type" not in (seen["sign"]["params"] or {})
 
 
 def test_upload_digest_uses_digest_key(monkeypatch, tmp_path, oss_env):

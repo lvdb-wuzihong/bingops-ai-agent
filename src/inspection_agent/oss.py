@@ -21,8 +21,9 @@ _HTML_HEADERS = {
     "Content-Disposition": "inline",
 }
 _JSON_HEADERS = {"Content-Type": "application/json; charset=utf-8"}
+# OSS 禁止 GET 签名 URL 指定 response-content-type（错误码 0017-00000902），
+# Content-Type 由上传时的对象元数据保证；签名仅覆盖展示方式。
 _INLINE_SIGN_PARAMS = {
-    "response-content-type": "text/html; charset=utf-8",
     "response-content-disposition": "inline",
 }
 
