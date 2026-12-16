@@ -109,6 +109,38 @@ class PrometheusSource:
             return []
         return normalize_matrix(data)
 
+    async def query(self, promql: str, at: datetime) -> list[MetricSeries]:
+        """Instant query（/api/v1/query），用于全天 increase / 全天分位数等单值指标。"""
+        url = f"{self._base}/api/v1/query"
+        params = {"query": promql, "time": at.isoformat()}
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                resp = await client.get(url, params=params)
+        except httpx.HTTPError as exc:
+            raise MCPlessSourceError(f"prometheus query 请求失败: {exc}") from exc
+        if resp.status_code >= 400:
+            detail = resp.text or ""
+            try:
+                payload = resp.json()
+                if isinstance(payload, dict) and payload.get("error"):
+                    detail = str(payload["error"])
+            except ValueError:
+                pass
+            detail = " ".join(detail.split())
+            if len(detail) > 800:
+                detail = detail[:200] + " ... " + detail[-600:]
+            raise MCPlessSourceError(
+                f"prometheus query HTTP {resp.status_code}: {detail or 'empty response'}"
+            )
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise MCPlessSourceError(f"prometheus 返回非 JSON: {exc}") from exc
+        if isinstance(data, dict) and data.get("status") not in (None, "success"):
+            logger.warning("prometheus 查询异常（按空数据处理）: %s", str(data)[:200])
+            return []
+        return normalize_vector(data)
+
     def graph_url(self, promql: str, start: datetime, end: datetime) -> str | None:
         """Prom 图证据链接；未配置 base_url 时返回 None（调用方以表达式为证据）。"""
         if not self._base:
@@ -145,6 +177,34 @@ def normalize_matrix(data: Any) -> list[MetricSeries]:
                 times.append(ts)
                 values.append(num)
         series.append(MetricSeries(labels=dict(row.get("metric") or {}), times=times, values=values))
+    return series
+
+
+def normalize_vector(data: Any) -> list[MetricSeries]:
+    """Prometheus instant vector 归一化为单点 MetricSeries（丢弃 NaN/非数值）。"""
+    rows: Any = data
+    if isinstance(data, dict):
+        payload = data.get("data", data)
+        rows = payload.get("result", []) if isinstance(payload, dict) else []
+    if not isinstance(rows, list):
+        logger.warning("prometheus 返回结构无法识别，按空数据处理")
+        return []
+    series: list[MetricSeries] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        point = row.get("value")
+        if not (isinstance(point, (list, tuple)) and len(point) >= 2):
+            continue
+        try:
+            ts = float(point[0])
+            num = float(point[1])
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(num):
+            series.append(
+                MetricSeries(labels=dict(row.get("metric") or {}), times=[ts], values=[num])
+            )
     return series
 
 

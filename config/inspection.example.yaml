@@ -195,39 +195,43 @@ prom_queries:
         container!~"POD|vector"
       }[{window}])
   app:
-    # 应用级 5xx 比例（0-1；规则阈值 error_rate_5xx=0.01）。
-    # 多套指标家族必须“同家族分子/分母”分别算 ratio 再 or，不能分子分母各自 or，
-    # 否则可能出现 A 的 5xx / B 的请求数。{label} 由 prometheus.label_map.app 替换。
     error_rate: |
       (
-        sum(rate(http_server_request_duration_seconds_count{{label}=~"{selector}", http_response_status_code=~"5.."}[5m]))
+        (
+          sum(rate(http_server_request_duration_seconds_count{{label}=~"{selector}", http_response_status_code=~"5.."}[5m]))
+          or
+          (sum(rate(http_server_request_duration_seconds_count{{label}=~"{selector}"}[5m])) * 0)
+        )
         /
         sum(rate(http_server_request_duration_seconds_count{{label}=~"{selector}"}[5m]))
       )
-      or
-      (
-        sum(rate(http_server_duration_milliseconds_count{{label}=~"{selector}", http_status_code=~"5.."}[5m]))
-        /
-        sum(rate(http_server_duration_milliseconds_count{{label}=~"{selector}"}[5m]))
-      )
-      or
-      (
-        sum(rate(http_server_requests_seconds_count{{label}=~"{selector}", status=~"5.."}[5m]))
-        /
-        sum(rate(http_server_requests_seconds_count{{label}=~"{selector}"}[5m]))
-      )
     request_rate: |
       sum(rate(http_server_request_duration_seconds_count{{label}=~"{selector}"}[5m]))
-      or
-      sum(rate(http_server_duration_milliseconds_count{{label}=~"{selector}"}[5m]))
-      or
-      sum(rate(http_server_requests_seconds_count{{label}=~"{selector}"}[5m]))
     latency_p99: |
       histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{{label}=~"{selector}"}[5m])))
-      or
-      (histogram_quantile(0.99, sum by (le) (rate(http_server_duration_milliseconds_bucket{{label}=~"{selector}"}[5m]))) / 1000)
-      or
-      histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{{label}=~"{selector}"}[5m])))
+  # rds/redis 依赖云监控/厂商导出器，表达式待联调补齐；缺模板的检查项自动跳过
+
+    # 全天汇总（instant query）：请求总数/5xx/4xx/全天比例/全天 P99/平均耗时；
+    # 只在报告汇总表展示，不参与异常规则；{window} 渲染为 24h。
+    daily:
+      request_total: |
+        sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}"}[{window}])) or vector(0)
+      error_5xx_total: |
+        sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}", http_response_status_code=~"5.."}[{window}])) or vector(0)
+      error_4xx_total: |
+        sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}", http_response_status_code=~"4.."}[{window}])) or vector(0)
+      error_rate_daily: |
+        (
+          (sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}", http_response_status_code=~"5.."}[{window}])) or vector(0))
+          /
+          sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}"}[{window}]))
+        )
+      latency_p99_daily: |
+        histogram_quantile(0.99, sum by (le) (increase(http_server_request_duration_seconds_bucket{{label}=~"{selector}"}[{window}])))
+      latency_avg_daily: |
+        sum(increase(http_server_request_duration_seconds_sum{{label}=~"{selector}"}[{window}]))
+        /
+        sum(increase(http_server_request_duration_seconds_count{{label}=~"{selector}"}[{window}]))
   # rds/redis 依赖云监控/厂商导出器，表达式待联调补齐；缺模板的检查项自动跳过
 
 # 兼容段：多监控源后这里只保留 label_map；查询/证据 base_url 一律在外部实例里配

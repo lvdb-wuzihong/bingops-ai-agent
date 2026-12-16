@@ -25,7 +25,10 @@ def make_report(apps: list[AppData]) -> ReportData:
     )
 
 
-def make_snapshot(*, stats: WindowStats | None, error: str | None = None) -> MetricSnapshot:
+def make_snapshot(
+    *, stats: WindowStats | None, error: str | None = None,
+    instant: bool = False, value: float | None = None,
+) -> MetricSnapshot:
     return MetricSnapshot(
         resource_id=1,
         resource_name="r",
@@ -36,6 +39,8 @@ def make_snapshot(*, stats: WindowStats | None, error: str | None = None) -> Met
         stats=stats,
         series=[],
         query_error=error,
+        instant=instant,
+        value=value,
     )
 
 
@@ -62,6 +67,36 @@ def test_no_metrics_mark_app_data_missing():
     )
     assert struct["apps_summary"][0]["status"] == "数据缺失"
     assert "无指标数据" in struct["governance"]["missing_reasons"]["A"]
+
+
+def test_instant_metrics_go_to_app_sli():
+    app = AppData(
+        app_id=1,
+        app_name="A",
+        app_code="a",
+        team="t",
+        metrics=[
+            make_snapshot(
+                stats=WindowStats(avg=100, max=100, p95=100, series_count=1),
+                instant=True,
+                value=100.0,
+            )
+        ],
+    )
+    struct = build_structured(
+        make_report([app]), None, [], [], datetime.now(timezone.utc)  # type: ignore[arg-type]
+    )
+    assert struct["app_sli"] == [
+        {
+            "app_name": "A",
+            "metric": "cpu",
+            "value": 100.0,
+            "data_status": "ok",
+            "query_error": "",
+        }
+    ]
+    assert struct["resource_metrics"][0]["kind"] == "instant"
+    assert struct["resource_metrics"][0]["value"] == 100.0
 
 
 def test_resource_metrics_include_stats_and_status():

@@ -719,10 +719,10 @@ async def test_oss_success_pushes_summary_with_link(
         def __init__(self, *args) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             pass
 
-        def sign_url(self, method, key, expires) -> str:
+        def sign_url(self, method, key, expires, **kwargs) -> str:
             return f"http://fake-oss/{key}?sig=1"
 
     monkeypatch.setattr("oss2.Bucket", FakeBucket)
@@ -750,7 +750,7 @@ async def test_oss_failure_marks_summary_and_continues(
         def __init__(self, *args) -> None:
             pass
 
-        def put_object_from_file(self, key, path) -> None:
+        def put_object_from_file(self, key, path, **kwargs) -> None:
             raise ConnectionError("refused")
 
     monkeypatch.setattr("oss2.Bucket", BrokenBucket)

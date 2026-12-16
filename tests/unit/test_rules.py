@@ -116,6 +116,15 @@ def test_cpu_duration_boundary_exactly_30min_hits():
     assert len(anomalies) == 1 and anomalies[0]["duration_minutes"] == 30.0
 
 
+def test_instant_metrics_skipped_by_rules():
+    snapshot = make_snapshot("request_total", [100.0] * 288)
+    snapshot.instant = True
+    snapshot.value = 100.0
+    app = make_app(metrics=[snapshot])
+    anomalies, risks = evaluate_app(app, CTX)
+    assert not anomalies and not risks
+
+
 def test_error_rate_low_traffic_skipped():
     app = make_app(
         metrics=[

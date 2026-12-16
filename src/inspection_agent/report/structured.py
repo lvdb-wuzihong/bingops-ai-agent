@@ -52,12 +52,38 @@ def _resource_metrics(data: ReportData, config: AppConfig | None) -> list[dict[s
                     "resource_name": metric.resource_name,
                     "category": metric.category,
                     "metric": metric.metric,
+                    "kind": "instant" if metric.instant else "range",
+                    "value": metric.value if metric.instant else None,
                     "namespace": scope.resource_namespace(resource) if resource and scope else "",
                     "cluster": scope.resource_cluster(resource) if resource and scope else "",
                     "avg": stats.avg if stats else None,
                     "max": stats.max if stats else None,
                     "p95": stats.p95 if stats else None,
                     "series_count": stats.series_count if stats else 0,
+                    "data_status": status,
+                    "query_error": metric.query_error or "",
+                }
+            )
+    return items
+
+
+def _app_sli(data: ReportData) -> list[dict[str, Any]]:
+    """应用级全天汇总（instant）：请求总数/5xx/4xx/全天比例/全天 P99/平均耗时，只展示。"""
+    items: list[dict[str, Any]] = []
+    for app in data.apps:
+        for metric in app.metrics:
+            if not metric.instant:
+                continue
+            stats = metric.stats
+            if stats is None:
+                status = "query_error" if metric.query_error else "no_data"
+            else:
+                status = "ok"
+            items.append(
+                {
+                    "app_name": app.app_name,
+                    "metric": metric.metric,
+                    "value": metric.value if stats is not None else None,
                     "data_status": status,
                     "query_error": metric.query_error or "",
                 }
@@ -147,6 +173,7 @@ def build_structured(
         "risks_count": len(risks),
         "changes_count": len(changes),
         "apps_summary": apps_summary,
+        "app_sli": _app_sli(data),
         "resource_metrics": resource_metrics,
         "anomalies": anomalies,
         "risks": risks,

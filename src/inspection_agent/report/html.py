@@ -120,6 +120,12 @@ _METRIC_LABELS = {
     "error_rate": "5xx 错误率",
     "request_rate": "请求速率",
     "latency_p99": "P99 时延",
+    "request_total": "请求总数",
+    "error_5xx_total": "5xx 报错数",
+    "error_4xx_total": "4xx 报错数",
+    "error_rate_daily": "5xx 比例（全天）",
+    "latency_p99_daily": "P99 时延（全天）",
+    "latency_avg_daily": "平均时延",
     "job_failed": "变更执行失败",
 }
 _URL_RE = re.compile(r"https?://[^\s<>]+")
@@ -174,7 +180,7 @@ def _metric_label(metric: str) -> str:
 def _metric_unit(metric: str) -> str:
     if metric in _PERCENT_METRICS or metric.endswith("_percent"):
         return "%"
-    if metric == "latency_p99":
+    if metric in {"latency_p99", "latency_p99_daily", "latency_avg_daily"}:
         return "s"
     if metric == "request_rate":
         return " req/s"
@@ -189,7 +195,7 @@ def _display_metric(metric: str, value: Any) -> str:
     """值展示：error_rate 内部是 0-1 比例，展示时转百分比；其余按单位。"""
     if value is None:
         return "-"
-    if metric == "error_rate":
+    if metric in {"error_rate", "error_rate_daily"}:
         return f"{float(value) * 100:.2f}%"
     return _value_unit(value, _metric_unit(metric))
 
@@ -234,11 +240,66 @@ def _resource_section(items: list[dict]) -> str:
     rows = "".join(_resource_row(item) for item in items)
     return (
         "<div class='card'><p class='muted'>CPU / 内存 / 磁盘为相对 limit 的百分比，"
-        ">100% 表示超过 limit；重启次数为窗口内增量。无数据/查询失败会显式标注。</p>"
+        ">100% 表示超过 limit；重启次数为窗口内增量。均值/最大/P95 为全天 5m 采样点的统计，"
+        "5xx/P99 的最大值表示最差 5m，不是全天汇总；无数据/查询失败会显式标注。</p>"
         "<div class='scroll resource-scroll'><table class='resources'><thead><tr>"
         "<th>应用</th><th>资源</th><th>指标</th><th class='num'>均值</th>"
         "<th class='num'>最大</th><th class='num'>P95</th><th>状态</th>"
         "</tr></thead><tbody>" + rows + "</tbody></table></div></div>"
+    )
+
+
+_APP_SLI_COLUMNS = (
+    ("request_total", "请求总数"),
+    ("error_5xx_total", "5xx 报错数"),
+    ("error_4xx_total", "4xx 报错数"),
+    ("error_rate_daily", "5xx 比例（全天）"),
+    ("latency_p99_daily", "P99 时延（全天）"),
+    ("latency_avg_daily", "平均耗时"),
+)
+
+
+def _app_sli_value(metric: str, value: Any) -> str:
+    if value is None:
+        return "-"
+    if metric in {"request_total", "error_5xx_total", "error_4xx_total"}:
+        return f"{float(value):,.0f}"
+    if metric == "error_rate_daily":
+        return f"{float(value) * 100:.2f}%"
+    return f"{float(value):.3f}s"
+
+
+def _app_sli_section(items: list[dict]) -> str:
+    grouped: dict[str, dict[str, dict]] = {}
+    for item in items:
+        app_name = str(item.get("app_name") or "")
+        metric = str(item.get("metric") or "")
+        if app_name and metric:
+            grouped.setdefault(app_name, {})[metric] = item
+    rows = []
+    for app_name in sorted(grouped):
+        metrics = grouped[app_name]
+        cells = "".join(
+            f"<td class='num'>{_app_sli_value(metric, (metrics.get(metric) or {}).get('value'))}</td>"
+            for metric, _label in _APP_SLI_COLUMNS
+        )
+        statuses = [str(entry.get("data_status") or "") for entry in metrics.values()]
+        if "query_error" in statuses:
+            status = "<span class='badge crit'>查询失败</span>"
+        elif "no_data" in statuses and all(s == "no_data" for s in statuses):
+            status = "<span class='badge off'>无数据</span>"
+        elif "no_data" in statuses:
+            status = "<span class='badge off'>部分无数据</span>"
+        else:
+            status = "<span class='badge ok'>有数据</span>"
+        rows.append(f"<tr><td>{_esc(app_name)}</td>{cells}<td>{status}</td></tr>")
+    header = "".join(f"<th class='num'>{label}</th>" for _metric, label in _APP_SLI_COLUMNS)
+    return (
+        "<div class='card'><p class='muted'>全天口径来自 window_end 的 instant 查询"
+        "（increase[24h] / 全天 histogram_quantile）；与资源明细的 5m 峰值口径不同。</p>"
+        "<div class='scroll'><table><thead><tr><th>应用</th>" + header
+        + "<th>状态</th></tr></thead><tbody>" + "".join(rows)
+        + "</tbody></table></div></div>"
     )
 
 
@@ -554,9 +615,14 @@ def render_html(struct: dict, narrative: str | None = None) -> str:
         parts.append(f"<div class='card'><div class='chips'>{chips}</div></div>")
 
     resource_metrics = struct.get("resource_metrics") or []
-    if resource_metrics:
+    app_sli = struct.get("app_sli") or []
+    if app_sli:
+        parts.append("<h2>应用 SLI 全天汇总</h2>")
+        parts.append(_app_sli_section(app_sli))
+    range_metrics = [item for item in resource_metrics if item.get("kind") != "instant"]
+    if range_metrics:
         parts.append("<h2>资源明细（已配置检查项）</h2>")
-        parts.append(_resource_section(resource_metrics))
+        parts.append(_resource_section(range_metrics))
 
     anomalies = sorted(
         struct.get("anomalies") or [],

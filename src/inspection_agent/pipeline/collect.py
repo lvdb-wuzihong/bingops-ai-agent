@@ -57,6 +57,8 @@ class MetricSnapshot:
     evidence_path: str = "/graph"  # 来源实例图表 UI 路径（/graph=Prometheus，/vmui/=VictoriaMetrics）
     evidence_base_url: str = ""  # 证据 UI 基础地址（vmselect：/select/<id>；空=用 prom_base_url）
     query_error: str | None = None  # 指标查询失败原因（DNS/HTTP/超时）；None=查询成功但可能无数据
+    instant: bool = False  # True=即时查询（全天总数/全天分位数），只展示不参与规则
+    value: float | None = None  # instant 查询的单值（stats.max 同值）
 
 
 @dataclass
@@ -405,23 +407,56 @@ async def _app_inner(
             )
         app.metrics.append(snapshot)
 
+    # 全天汇总（instant query）：请求总数/5xx/4xx/全天比例/全天 P99/平均耗时；只展示，不参与规则
+    daily_templates = (config.prom_queries.get("app") or {}).get("daily")
+    if app_checks and isinstance(daily_templates, dict):
+        for metric, template in daily_templates.items():
+            if metric in skipped or not isinstance(template, str) or not template or not app.app_code:
+                continue
+            snapshot = await _query_app_instant(
+                prom, config, app, metric, template, window_end
+            )
+            app.metrics.append(snapshot)
 
-async def _query_daily(
+
+async def _query_app_instant(
     prom: PrometheusSource,
-    app: AppData,
-    expr: str,
-    trend_start: datetime,
-    window_end: datetime,
-    days: int,
     config: AppConfig,
-) -> list[DailyStat]:
-    """趋势窗口查询（基线+昨日，step 1h）并按自然日聚合；失败按无趋势处理。"""
+    app: AppData,
+    check: str,
+    template: str,
+    at: datetime,
+) -> MetricSnapshot:
+    """全天绝对值/全天分位数：instant query，单值展示，不参与规则。"""
+    label = config.label_map.get("app", "app_code")
+    expr = _render_template(
+        template, f"^{_prom_escape(app.app_code)}$", config.window_hours, label=label
+    )
     try:
-        series = await prom.query_range(expr, trend_start, window_end, config.trend.step_seconds)
+        series = await prom.query(expr, at)
     except SourceError as exc:
-        logger.warning("趋势查询 %s 失败（按无趋势处理）: %s", app.app_name, exc)
-        return []
-    return daily_stats(series, trend_start, days)
+        logger.warning("全天指标 %s/%s 查询失败（按无数据处理）: %s", app.app_name, check, exc)
+        series = []
+        query_error = str(exc)
+    else:
+        query_error = None
+    stats = window_stats(series)
+    return MetricSnapshot(
+        resource_id=app.app_id,
+        resource_name=app.app_name,
+        category="app",
+        metric=check,
+        expr=expr,
+        step_seconds=config.step_seconds,
+        stats=stats,
+        series=series,
+        prom_base_url=prom.base_url,
+        evidence_path=prom.evidence_path,
+        evidence_base_url=prom.evidence_base_url,
+        query_error=query_error,
+        instant=True,
+        value=stats.max if stats is not None else None,
+    )
 
 
 async def _query_metric(

@@ -66,6 +66,8 @@ def evaluate_app(app: AppData, ctx: RulesContext) -> tuple[list[dict], list[dict
     for snapshot in app.metrics:
         if snapshot.stats is None:
             continue  # 无数据语义：渲染层写"无数据"，不产出异常，禁止编造
+        if snapshot.instant:
+            continue  # 全天绝对值/全天分位数只展示，不参与异常与趋势判定
         evidence = _prom_evidence(ctx, snapshot, snapshot.expr)
         metric = snapshot.metric
         if snapshot.daily and ctx.trend.enabled:

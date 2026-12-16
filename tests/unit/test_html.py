@@ -127,6 +127,24 @@ def test_evidence_cell_collapses_promql_and_labels_metric():
     assert "磁盘使用率" in html and "CPU 使用率" in html
 
 
+def test_app_sli_daily_summary_section():
+    struct = make_struct()
+    struct["app_sli"] = [
+        {"app_name": "支付网关", "metric": "request_total", "value": 123456, "data_status": "ok"},
+        {"app_name": "支付网关", "metric": "error_5xx_total", "value": 15, "data_status": "ok"},
+        {"app_name": "支付网关", "metric": "error_4xx_total", "value": 30, "data_status": "ok"},
+        {"app_name": "支付网关", "metric": "error_rate_daily", "value": 0.0123, "data_status": "ok"},
+        {"app_name": "支付网关", "metric": "latency_p99_daily", "value": 0.75, "data_status": "ok"},
+        {"app_name": "支付网关", "metric": "latency_avg_daily", "value": 0.12, "data_status": "ok"},
+    ]
+    html = render_html(struct)
+    assert "应用 SLI 全天汇总" in html
+    assert "123,456" in html
+    assert "1.23%" in html
+    assert "0.750s" in html
+    assert "None" not in html
+
+
 def test_resource_detail_section_renders_metrics():
     struct = make_struct()
     struct["resource_metrics"] = [

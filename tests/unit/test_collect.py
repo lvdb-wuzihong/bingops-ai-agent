@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from inspection_agent.config import ScopeConfig
+from datetime import datetime, timezone
+from pathlib import Path
+
+from inspection_agent.config import ScopeConfig, load_config
 from inspection_agent.pipeline.collect import (
     AppData,
     _attribute_changes,
@@ -11,8 +14,10 @@ from inspection_agent.pipeline.collect import (
     _build_selector,
     _extract_target_ids,
     _match_by_target_resources,
+    _query_app_instant,
     _render_template,
 )
+from inspection_agent.sources.prometheus import MetricSeries, normalize_vector
 
 
 def test_pod_selector_uses_pod_name_not_ip():
@@ -104,6 +109,50 @@ def test_namespace_cluster_from_scope_map():
     resource = {"name": "juice-job-prod", "fields": {}}
     assert _build_namespace(resource, scope) == "povison-plus-prod"
     assert _build_cluster(resource, scope) == "gz-ack"
+
+
+def test_normalize_vector_instant():
+    data = {
+        "status": "success",
+        "data": {
+            "resultType": "vector",
+            "result": [
+                {"metric": {"service_name": "juice-job"}, "value": [1760000000, "123.5"]}
+            ],
+        },
+    }
+    series = normalize_vector(data)
+    assert len(series) == 1
+    assert series[0].labels == {"service_name": "juice-job"}
+    assert series[0].values == [123.5]
+
+
+async def test_query_app_instant_uses_instant_query_and_renders_window():
+    config = load_config(Path("config/inspection.example.yaml"))
+    seen: dict = {}
+
+    class FakeProm:
+        base_url = "http://prom.example.com"
+        evidence_path = "/graph"
+        evidence_base_url = ""
+
+        async def query(self, expr: str, at: datetime):
+            seen["expr"] = expr
+            seen["at"] = at
+            return [MetricSeries(labels={}, times=[at.timestamp()], values=[42.0])]
+
+    app = AppData(app_id=1, app_name="juice-job", app_code="juice-job", team="t")
+    snapshot = await _query_app_instant(
+        FakeProm(),  # type: ignore[arg-type]
+        config,
+        app,
+        "request_total",
+        config.prom_queries["app"]["daily"]["request_total"],
+        datetime(2026, 11, 28, tzinfo=timezone.utc),
+    )
+    assert snapshot.instant is True and snapshot.value == 42.0
+    assert 'service_name=~"^juice-job$"' in seen["expr"]
+    assert "[24h]" in seen["expr"]
 
 
 def test_namespace_from_resource_fields():
