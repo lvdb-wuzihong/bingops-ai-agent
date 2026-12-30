@@ -24,6 +24,7 @@ scope:                 # 巡检资源范围（生产巡检建议排除 test/sit�
     # juice-job-prod: gz-ack
 
 # CMDB model_code → 资源类别（步骤②检查项展开依据；以平台实际 model_code 为准）
+# 保留值 ignore = 显式忽略：不查询指标、不产出结果，也不进入「资源类别未映射，需归集」待办。
 # BingOps CMDB 实际编码带云厂前缀：aliyun_*/gcp_*/k8s_*，不是 ecs/pod/rds/redis。
 category_by_model:
   # 云主机 / K8s 节点（node_exporter；instance label 需与采集端对齐）
@@ -39,8 +40,10 @@ category_by_model:
   gcp_cloudsql: rds
   aliyun_redis: redis
   gcp_redis: redis
-  # 其他模型（EIP/CLB/NLB/OSS/VPC/Ingress/Service/PVC/PV 等）当前无检查项，
-  # 保持未映射进入治理待办，避免误查；要巡检时再加类别与 PromQL。
+  # 无检查项的模型：显式映射到 ignore，避免每天在「资源类别未映射，需归集」待办里刷屏。
+  k8s_service: ignore
+  # 其余无检查项模型（EIP/CLB/NLB/OSS/VPC/Ingress/PVC/PV 等）按平台实际 model_code 追加：
+  # <model_code>: ignore（未映射的新模型仍会进入治理待办，用于发现待评估模型）。
 
 checks:                # 资源类别 → 检查项（步骤②矩阵）
   app: [error_rate, request_rate, latency_p99]  # 应用级 SLI（按 app_code/service_name 匹配）

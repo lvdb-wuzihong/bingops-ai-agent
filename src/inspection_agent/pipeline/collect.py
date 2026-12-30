@@ -35,6 +35,9 @@ from .trend import DailyStat, daily_stats
 
 logger = logging.getLogger(__name__)
 
+# category_by_model 保留值：显式忽略该模型的资源（不查询指标、不进未映射/待归集待办）
+IGNORED_CATEGORY = "ignore"
+
 
 class CollectError(RuntimeError):
     """整报级失败（无法产出任何报告）。"""
@@ -341,6 +344,14 @@ async def _app_inner(
                     app.app_name,
                     sorted(resource.keys()),
                 )
+            continue
+        if category == IGNORED_CATEGORY:
+            logger.debug(
+                "资源类别显式忽略: app=%s name=%s model_code=%r",
+                app.app_name,
+                resource.get("name"),
+                model_code,
+            )
             continue
         if category in {"k8s_workload", "pod"}:
             missing = [

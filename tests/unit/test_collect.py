@@ -8,6 +8,7 @@ from pathlib import Path
 from inspection_agent.config import ScopeConfig, load_config
 from inspection_agent.pipeline.collect import (
     AppData,
+    _app_inner,
     _attribute_changes,
     _build_cluster,
     _build_namespace,
@@ -17,6 +18,7 @@ from inspection_agent.pipeline.collect import (
     _query_app_instant,
     _render_template,
 )
+from inspection_agent.sources import Sources
 from inspection_agent.sources.prometheus import MetricSeries, normalize_vector
 
 
@@ -212,3 +214,48 @@ def test_attribute_changes_handles_platform_target_objects():
     assert ungrouped == []
     assert len(apps[0].changes) == 1
     assert apps[0].changes[0]["target_ids"] == [101]
+
+
+async def test_ignore_category_skips_query_and_unmapped_todo():
+    """category_by_model 显式 ignore：不查询指标，也不进未映射（待归集）清单。"""
+    config = load_config(Path("config/inspection.example.yaml"))
+    assert config.category_by_model["k8s_service"] == "ignore"
+
+    class FakeBingops:
+        async def get_app_overview(self, app_id):
+            return {
+                "resources": [
+                    {"id": 1, "name": "carrier-api-prod", "model_code": "k8s_service", "fields": {}},
+                    {"id": 2, "name": "mystery-res", "model_code": "unknown_model", "fields": {}},
+                ]
+            }
+
+        async def get_resource_detail(self, resource_id):
+            return {}
+
+    class FakeProm:
+        base_url = "http://prom"
+        evidence_path = "/graph"
+        evidence_base_url = ""
+
+        async def query_range(self, expr, start, end, step_seconds):
+            raise AssertionError("ignore 资源不应触发指标查询")
+
+    sources = Sources(
+        bingops=FakeBingops(),
+        prometheus={"default": FakeProm()},
+        default_prometheus="default",
+        prometheus_routes={},
+        gitlab=None,
+    )
+    app = AppData(app_id=1, app_name="carrier-api", app_code="", team="平台组")
+    await _app_inner(
+        app,
+        config,
+        sources,
+        datetime(2026, 12, 29, tzinfo=timezone.utc),
+        datetime(2026, 12, 30, tzinfo=timezone.utc),
+    )
+    assert app.metrics == []
+    assert app.unmapped_resources == ["mystery-res"]
+    assert [d["model_code"] for d in app.unmapped_details] == ["unknown_model"]
